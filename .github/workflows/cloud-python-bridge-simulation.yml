@@ -1,0 +1,59 @@
+name: Cloud Python Bridge Simulation
+
+on:
+  push:
+    branches:
+      - feature/direct-drive-folder-preflight
+    paths:
+      - "google-apps-script/**"
+      - "processor/**"
+      - ".github/workflows/meeting-mom.yml"
+      - ".github/workflows/cloud-python-bridge-simulation.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "google-apps-script/**"
+      - "processor/**"
+      - ".github/workflows/meeting-mom.yml"
+      - ".github/workflows/cloud-python-bridge-simulation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gateway-contract:
+    name: Simulate Apps Script to GitHub Actions dispatch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Run mocked gateway integration tests
+        run: node --test google-apps-script/tests
+
+  python-processor:
+    name: Validate serverless Python processor
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: processor/requirements.txt
+      - name: Install processor dependencies
+        run: pip install -r processor/requirements.txt
+      - name: Compile Python processor
+        run: python -m compileall -q processor/scripts
+      - name: Confirm processor is invoked by GitHub Actions, not a persistent server
+        shell: bash
+        run: |
+          grep -q "python processor/scripts/process_meeting.py" .github/workflows/meeting-mom.yml
+          grep -q "python processor/scripts/pipeline/parallel_batch.py" .github/workflows/meeting-mom.yml
+          grep -q "ollama serve" .github/workflows/meeting-mom.yml
+          grep -q "runs-on: ubuntu-latest" .github/workflows/meeting-mom.yml
