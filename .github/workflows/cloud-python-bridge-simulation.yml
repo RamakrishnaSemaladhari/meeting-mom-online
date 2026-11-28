@@ -9,6 +9,14 @@ on:
       - "processor/**"
       - ".github/workflows/meeting-mom.yml"
       - ".github/workflows/cloud-python-bridge-simulation.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "google-apps-script/**"
+      - "processor/**"
+      - ".github/workflows/meeting-mom.yml"
+      - ".github/workflows/cloud-python-bridge-simulation.yml"
   workflow_dispatch:
 
 permissions:
