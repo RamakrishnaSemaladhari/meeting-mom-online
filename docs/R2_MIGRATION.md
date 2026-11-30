@@ -11,7 +11,7 @@
 1. Enable R2 for the Cloudflare account (R2 is currently disabled on the connected account).
 2. Create private bucket `meeting-mom-private` in APAC if available.
 3. Create D1 database `meeting-mom-control` and apply `cloudflare/schema.sql`.
-4. Deploy `cloudflare/worker.js` as `meeting-mom-r2-gateway` with:
+4. For the original shared gateway only, the following configuration is the historical setup; V2 now uses `meeting-mom-v2-staging` as a separate Worker:
    - R2 binding `BUCKET` -> `meeting-mom-private`
    - D1 binding `DB` -> `meeting-mom-control`
    - variable `GITHUB_REPOSITORY=RamakrishnaSemaladhari/meeting-mom-online`
@@ -34,5 +34,5 @@
 ## Processor compatibility
 Set `STORAGE_BACKEND=r2` and the four `R2_*` variables. R2Store mirrors the DriveStore methods used by the current pipeline. Existing Google Drive remains available by setting `STORAGE_BACKEND=google_drive` (the default).
 
-## Current deployment gate
-The connected Cloudflare account currently returns error 10042: R2 must first be enabled in the Cloudflare Dashboard. No bucket, D1 database, Worker, or live upload link has been created by this change. The PR is code-only until the account owner enables R2 and supplies the one-time GitHub and Worker secrets.
+## Current activation gate
+The V2 Worker is deployed but not publicly addressable (`workers_dev=false`). Cloudflare Access is not enabled on the account, the D1 Read monitor token is not available to the Worker, and processor/GitHub secrets have not been installed on this new Worker. Its quota monitor therefore fails closed and new uploads/processing cannot proceed. Do not switch the production repository variable from Google Drive. The existing production Drive path remains the fallback.
