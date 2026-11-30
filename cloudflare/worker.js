@@ -1,0 +1,101 @@
+const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+const html = (body, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" } });
+const enc = new TextEncoder();
+const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+async function sha(value) { return b64url(await crypto.subtle.digest("SHA-256", enc.encode(value))); }
+function safeName(s) { return String(s || "meeting-audio").replace(/[^a-zA-Z0-9._ -]/g,"_").replace(/\s+/g," ").slice(0,140) || "meeting-audio"; }
+function cleanTitle(s) { return String(s || "Untitled Meeting").replace(/[\\/:*?"<>|#%{}~&]/g,"_").trim().slice(0,120) || "Untitled Meeting"; }
+function randomToken() { const a = new Uint8Array(32); crypto.getRandomValues(a); return b64url(a); }
+function page(title, content, script = "") { return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>
+:root{color-scheme:light dark;font:16px system-ui}body{margin:0;background:#101827;color:#eef2ff;display:grid;min-height:100vh;place-items:center}.card{width:min(92vw,620px);box-sizing:border-box;background:#1b2638;border:1px solid #34445e;border-radius:18px;padding:28px;box-shadow:0 18px 60px #0005}h1{font-size:1.5rem;margin:0 0 8px}p{color:#b7c4d9;line-height:1.5}label{display:block;margin:16px 0 6px;color:#d9e2f1}input,textarea,button{font:inherit;width:100%;box-sizing:border-box;border-radius:10px;padding:12px;border:1px solid #53637d;background:#101827;color:#eef2ff}button{margin-top:20px;background:#2563eb;border:0;font-weight:650;cursor:pointer}button:disabled{opacity:.5}small{color:#aab8cc}.status{margin-top:16px;white-space:pre-wrap;color:#9ed5b0}.bar{height:8px;background:#34445e;border-radius:8px;overflow:hidden;margin-top:12px}.bar>i{display:block;height:100%;width:0;background:#60a5fa;transition:width .2s}a{color:#93c5fd}
+</style><main class="card">${content}</main><script>${script}</script></html>`; }
+async function validateShare(env, token) {
+  if (!token || token.length < 30) return null;
+  const row = await env.DB.prepare("SELECT token_hash, expires_at, max_upload_bytes, max_uses, used_count, disabled FROM share_links WHERE token_hash = ?").bind(await sha(token)).first();
+  if (!row || row.disabled || Date.now() > row.expires_at || row.used_count >= row.max_uses) return null;
+  return row;
+}
+async function dispatch(env, payload) {
+  const response = await fetch("https://api.github.com/repos/" + (env.GITHUB_REPOSITORY || "RamakrishnaSemaladhari/meeting-mom-online") + "/dispatches", {
+    method:"POST", headers:{ "authorization":"Bearer " + env.GITHUB_TOKEN, "accept":"application/vnd.github+json", "content-type":"application/json", "x-github-api-version":"2022-11-28", "user-agent":"meeting-mom-r2-gateway" },
+    body:JSON.stringify({event_type:"meeting-ready",client_payload:payload})
+  });
+  if (response.status !== 204) throw new Error("GitHub dispatch failed with HTTP " + response.status + ": " + (await response.text()).slice(0,300));
+}
+function uploadPage(token) {
+  const content = `<h1>Meeting MoM — Secure Upload</h1><p>This private upload link is intended for one meeting recording. The file is transferred directly to private object storage.</p>
+<form id="f"><label>Meeting title</label><input name="title" maxlength="120" required placeholder="Meeting title"><label>Meeting date</label><input name="date" type="date"><label>Start time</label><input name="start_time" type="time"><label>End time</label><input name="end_time" type="time"><label>Venue / mode</label><input name="venue" maxlength="200"><label>Agenda / notes</label><textarea name="agenda" rows="3" maxlength="5000"></textarea><label>Audio recording</label><input name="audio" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.flac,.mp4,.webm" required><small>Keep this page open until the upload is confirmed.</small><button id="go">Upload recording securely</button></form><div class="bar"><i id="bar"></i></div><div class="status" id="status" role="status"></div>`;
+  const script = `const token=${JSON.stringify(token)};const f=document.getElementById('f'),btn=document.getElementById('go'),st=document.getElementById('status'),bar=document.getElementById('bar');f.addEventListener('submit',async e=>{e.preventDefault();const file=f.elements.audio.files[0];if(!file)return;btn.disabled=true;st.textContent='Preparing secure upload…';try{const meta={title:f.elements.title.value,date:f.elements.date.value,start_time:f.elements.start_time.value,end_time:f.elements.end_time.value,venue:f.elements.venue.value,agenda:f.elements.agenda.value};const ir=await fetch('/api/upload-intent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token,file_name:file.name,mime_type:file.type||'application/octet-stream',size:file.size,metadata:meta})});const intent=await ir.json();if(!ir.ok)throw new Error(intent.error||'Could not prepare upload');st.textContent='Uploading '+file.name+'…';const xhr=new XMLHttpRequest();await new Promise((resolve,reject)=>{xhr.open('PUT',intent.upload_url);xhr.setRequestHeader('authorization','Bearer '+token);xhr.setRequestHeader('content-type',file.type||'application/octet-stream');xhr.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);bar.style.width=p+'%';st.textContent='Uploading recording… '+p+'%';}};xhr.onload=()=>xhr.status>=200&&xhr.status<300?resolve():reject(new Error('Upload failed: HTTP '+xhr.status));xhr.onerror=()=>reject(new Error('Network error during upload'));xhr.send(file);});st.textContent='Upload complete. Registering meeting for processing…';const cr=await fetch('/api/complete/'+encodeURIComponent(intent.upload_id),{method:'POST',headers:{authorization:'Bearer '+token}});const done=await cr.json();if(!cr.ok)throw new Error(done.error||'Could not register meeting');bar.style.width='100%';st.textContent='Recording received. Meeting processing has been queued. You can close this page.';}catch(err){st.textContent=err.message;btn.disabled=false;}});`;
+  return html(page("Secure Meeting Upload",content,script));
+}
+function adminPage() {
+  const content = `<h1>Meeting MoM — Create Upload Link</h1><p>Administrator access is required. Create a time-limited link for a guest to upload one recording.</p><form id="f"><label>Admin token</label><input name="token" type="password" required autocomplete="off"><label>Meeting title (optional)</label><input name="title" maxlength="120" placeholder="Meeting title"><label>Link validity (hours)</label><input name="ttl" type="number" min="1" max="168" value="24"><label>Maximum audio size (MB)</label><input name="size" type="number" min="1" max="2048" value="500"><button>Create secure upload link</button></form><div class="status" id="out"></div>`;
+  const script = `document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();const f=e.target,o=document.getElementById('out');o.textContent='Creating…';const r=await fetch('/api/share-links',{method:'POST',headers:{authorization:'Bearer '+f.elements.token.value,'content-type':'application/json'},body:JSON.stringify({title:f.elements.title.value,ttl_hours:Number(f.elements.ttl.value),max_upload_bytes:Number(f.elements.size.value)*1024*1024})});const d=await r.json();if(!r.ok){o.textContent=d.error||'Failed';return;}const link=location.origin+d.url;o.innerHTML='Upload link created. Copy and share it:<br><a href="'+link+'">'+link+'</a><br>Expires: '+new Date(d.expires_at).toLocaleString();});`;
+  return html(page("Meeting MoM Admin",content,script));
+}
+export default {
+ async fetch(request, env) {
+  const url = new URL(request.url), path = url.pathname;
+  try {
+   if (request.method === "GET" && path === "/health") return json({ok:true,service:"meeting-mom-r2-gateway",storage:"r2"});
+   if (request.method === "GET" && path === "/admin") return html(adminPage());
+   if (request.method === "POST" && path === "/api/share-links") {
+    const auth = request.headers.get("authorization") || "";
+    if (!env.ADMIN_TOKEN || auth !== "Bearer " + env.ADMIN_TOKEN) return json({error:"Unauthorized"},401);
+    const body = await request.json(), token = randomToken(), hash = await sha(token);
+    const ttl = Math.min(168,Math.max(1,Number(body.ttl_hours)||24))*3600000, expires = Date.now()+ttl;
+    const maxBytes = Math.min(2*1024*1024*1024,Math.max(1,Number(body.max_upload_bytes)||500*1024*1024));
+    await env.DB.prepare("INSERT INTO share_links (token_hash, created_at, expires_at, max_upload_bytes, max_uses, used_count, disabled, title) VALUES (?, ?, ?, ?, 1, 0, 0, ?)").bind(hash,Date.now(),expires,maxBytes,cleanTitle(body.title)).run();
+    return json({ok:true,url:"/share/"+token,expires_at:expires,max_upload_bytes:maxBytes});
+   }
+   if (request.method === "GET" && path.startsWith("/share/")) {
+    const token = path.slice(7), valid = await validateShare(env,token);
+    return valid ? uploadPage(token) : html(page("Upload link unavailable","<h1>Upload link unavailable</h1><p>This link has expired, has already been used, or is invalid. Contact the meeting organiser for a new link.</p>"),410);
+   }
+   if (request.method === "POST" && path === "/api/upload-intent") {
+    const body = await request.json(), token = String(body.token||""), valid = await validateShare(env,token);
+    if (!valid) return json({error:"This upload link is invalid, expired or already used."},410);
+    const size = Number(body.size)||0;
+    if (size <= 0 || size > valid.max_upload_bytes) return json({error:"File size is empty or exceeds this link's upload limit."},413);
+    const mime = String(body.mime_type||"").toLowerCase();
+    const name = safeName(body.file_name);
+    if (!(mime.startsWith("audio/") || /\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name))) return json({error:"Please select an audio recording."},415);
+    const id = crypto.randomUUID(), meetingId = new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z")+"_"+crypto.randomUUID().slice(0,8);
+    const prefix = "meetings/"+meetingId+"/", key = prefix+"AUDIO/"+name;
+    const metadata = {...(body.metadata||{}),meeting_id:meetingId,title:cleanTitle(body.metadata?.title),created_at:new Date().toISOString(),language_mode:"auto"};
+    await env.DB.prepare("INSERT INTO upload_intents (id, token_hash, meeting_id, object_key, prefix, file_name, mime_type, size_bytes, metadata_json, created_at, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created')").bind(id,await sha(token),meetingId,key,prefix,name,mime,size,JSON.stringify(metadata),Date.now()).run();
+    return json({ok:true,upload_id:id,upload_url:"/api/upload/"+id});
+   }
+   if (request.method === "PUT" && path.startsWith("/api/upload/")) {
+    const id = path.slice(11), token = (request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash = await sha(token);
+    const row = await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
+    const valid = await validateShare(env,token);
+    if (!row || row.state !== "created" || !valid) return json({error:"Upload authorization expired or invalid."},403);
+    const type = request.headers.get("content-type") || row.mime_type;
+    if (Number(request.headers.get("content-length")||row.size_bytes) !== row.size_bytes) return json({error:"Upload size does not match the declared size."},400);
+    await env.BUCKET.put(row.object_key,request.body,{httpMetadata:{contentType:type},customMetadata:{meeting_id:row.meeting_id,upload_intent_id:id}});
+    await env.DB.prepare("UPDATE upload_intents SET state='uploaded' WHERE id=?").bind(id).run();
+    return json({ok:true,uploaded:true});
+   }
+   if (request.method === "POST" && path.startsWith("/api/complete/")) {
+    const id=path.slice(14), token=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash=await sha(token);
+    const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
+    const valid=await validateShare(env,token);
+    if(!row || row.state!=="uploaded" || !valid) return json({error:"Upload is incomplete or the link is no longer valid."},403);
+    const obj=await env.BUCKET.head(row.object_key);
+    if(!obj || obj.size!==row.size_bytes) return json({error:"Stored audio verification failed."},409);
+    const metadataKey=row.prefix+"meeting_metadata.json";
+    await env.BUCKET.put(metadataKey,row.metadata_json,{httpMetadata:{contentType:"application/json; charset=utf-8"}});
+    const statusKey=row.prefix+"PROCESSING_STATUS.json";
+    await env.BUCKET.put(statusKey,JSON.stringify({meeting_id:row.meeting_id,status:"QUEUED",stage:"QUEUED",progress_percent:0,message:"Audio received; waiting for processor",created_at:new Date().toISOString()},null,2),{httpMetadata:{contentType:"application/json"}});
+    const payload={meeting_id:row.meeting_id,meeting_folder_id:row.prefix,audio_folder_id:row.prefix+"AUDIO/",audio_file_id:row.object_key,metadata_file_id:metadataKey,storage_backend:"r2"};
+    await dispatch(env,payload);
+    await env.DB.prepare("UPDATE upload_intents SET state='queued' WHERE id=?").bind(id).run();
+    await env.DB.prepare("UPDATE share_links SET used_count=used_count+1 WHERE token_hash=?").bind(hash).run();
+    return json({ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id});
+   }
+   return json({error:"Not found"},404);
+  } catch(err) { return json({error:String(err?.message||err)},500); }
+ }
+};
