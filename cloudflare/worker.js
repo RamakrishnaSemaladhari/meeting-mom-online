@@ -183,6 +183,13 @@ export default {
     return json({ok:true,meeting_id:meetingId,reference_id:referenceId,storage:"external_reference",copied_to_r2:false},201);
    }
 
+   if (request.method === "POST" && path === "/internal/quota-reserve") {
+    const auth=request.headers.get("authorization")||"";
+    if(!env.PROCESSOR_TOKEN || auth !== "Bearer "+env.PROCESSOR_TOKEN) return json({error:"Unauthorized"},401);
+    const body=await request.json(),a=Math.max(0,Math.min(100,Number(body.class_a)||0)),b=Math.max(0,Math.min(100,Number(body.class_b)||0));
+    const q=await freeTierGate(env,{classA:a,classB:b});
+    return q.ok?json({ok:true}):json({ok:false,error:q.message,code:q.code},q.status);
+   }
    if (request.method === "POST" && path === "/internal/index-artifacts") {
     const auth=request.headers.get("authorization")||"";
     if(!env.PROCESSOR_TOKEN || auth !== "Bearer "+env.PROCESSOR_TOKEN) return json({error:"Unauthorized"},401);
