@@ -65,7 +65,7 @@ jobs:
       batch_total: ${{ steps.matrix.outputs.batch_total }}
       duration_seconds: ${{ steps.matrix.outputs.duration_seconds }}
     env:
-      STORAGE_BACKEND: ${{ vars.STORAGE_BACKEND || 'google_drive' }}
+      STORAGE_BACKEND: ${{ github.event.client_payload.storage_backend || vars.STORAGE_BACKEND || 'google_drive' }}
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -117,7 +117,7 @@ jobs:
       matrix:
         batch_index: ${{ fromJSON(needs.prepare.outputs.matrix_json) }}
     env:
-      STORAGE_BACKEND: ${{ vars.STORAGE_BACKEND || 'google_drive' }}
+      STORAGE_BACKEND: ${{ github.event.client_payload.storage_backend || vars.STORAGE_BACKEND || 'google_drive' }}
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -170,7 +170,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      STORAGE_BACKEND: ${{ vars.STORAGE_BACKEND || 'google_drive' }}
+      STORAGE_BACKEND: ${{ github.event.client_payload.storage_backend || vars.STORAGE_BACKEND || 'google_drive' }}
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
@@ -221,7 +221,7 @@ jobs:
     timeout-minutes: 20
     continue-on-error: true
     env:
-      STORAGE_BACKEND: ${{ vars.STORAGE_BACKEND || 'google_drive' }}
+      STORAGE_BACKEND: ${{ github.event.client_payload.storage_backend || vars.STORAGE_BACKEND || 'google_drive' }}
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
