@@ -30,7 +30,7 @@ export async function verifyAccessAssertion(request, env) {
   const issuer = "https://" + domain;
   const aud = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (header.alg !== "RS256" || claims.iss !== issuer || !aud.includes(env.ACCESS_AUD) ||
-      !claims.sub || !claims.email || claims.email_verified !== true ||
+      !claims.sub || !claims.email ||
       !Number.isFinite(claims.exp) || claims.exp <= Math.floor(Date.now()/1000)) {
     throw new Error("Cloudflare Access identity assertion is invalid or expired.");
   }
@@ -79,7 +79,7 @@ export async function requireApplicationUser(request, env) {
     "JOIN app_users u ON u.user_id=s.user_id WHERE s.session_hash=? AND u.disabled=0"
   ).bind(await hash(token)).first();
   if (!row || row.expires_at <= Date.now()) throw new Error("AUTH_REQUIRED");
-  await env.DB.prepare("UPDATE app_sessions SET last_seen_at=? WHERE user_id=?").bind(Date.now(), row.user_id).run();
+  await env.DB.prepare("UPDATE app_sessions SET last_seen_at=? WHERE user_id=? AND last_seen_at<?").bind(Date.now(), row.user_id, Date.now()-5*60*1000).run();
   return row;
 }
 
