@@ -42,3 +42,25 @@ test("artifact download cannot be enumerated without an authenticated tenant", a
   const response = await worker.fetch(new Request("https://mom.example/api/export-artifact/artifact-123"), { DB: {} });
   assert.equal(response.status, 401);
 });
+
+test("meeting portal is served without exposing meeting data", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/app"), {});
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /Your meetings/);
+});
+
+test("processor artifact index rejects requests without its service token", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/internal/index-artifacts", {
+    method:"POST", headers:{"content-type":"application/json"},
+    body:JSON.stringify({meeting_id:"meeting-123",artifacts:[]})
+  }), { DB: {} });
+  assert.equal(response.status, 401);
+});
+
+test("authenticated mutations reject cross-origin requests before changing data", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/api/external-references", {
+    method:"POST", headers:{"content-type":"application/json","origin":"https://attacker.example"},
+    body:JSON.stringify({url:"https://drive.example/file/abc",title:"Prior meeting"})
+  }), { DB: {} });
+  assert.equal(response.status, 403);
+});
