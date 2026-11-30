@@ -9,6 +9,7 @@ class R2StoreTests(unittest.TestCase):
     def setUp(self):
         self.s3 = Mock()
         self.store = R2Store(self.s3, "meeting-mom-private")
+        self.store._reserve = Mock()
 
     def test_list_children_maps_common_prefixes_and_objects(self):
         self.s3.list_objects_v2.return_value = {
