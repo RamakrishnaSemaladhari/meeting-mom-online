@@ -125,6 +125,25 @@ export default {
     return json({ok:true,meeting_id:meetingId,reference_id:referenceId,storage:"external_reference",copied_to_r2:false},201);
    }
 
+   if (request.method === "POST" && path === "/internal/index-artifacts") {
+    const auth=request.headers.get("authorization")||"";
+    if(!env.PROCESSOR_TOKEN || auth !== "Bearer "+env.PROCESSOR_TOKEN) return json({error:"Unauthorized"},401);
+    const body=await request.json(), meetingId=String(body.meeting_id||""), artifacts=Array.isArray(body.artifacts)?body.artifacts:[];
+    if(!meetingId || artifacts.length>10000) return json({error:"Invalid artifact index payload."},400);
+    const meeting=await env.DB.prepare("SELECT owner_user_id,storage_prefix FROM meeting_records WHERE meeting_id=? AND storage_kind='managed_r2' AND deleted_at IS NULL").bind(meetingId).first();
+    if(!meeting) return json({error:"Managed meeting not found."},404);
+    let indexed=0;
+    for(const a of artifacts){
+      const key=String(a.object_key||"");
+      if(!key.startsWith(meeting.storage_prefix||("meetings/"+meetingId+"/")) || key.includes("..") || key.startsWith("/")) return json({error:"Artifact key is outside the meeting prefix."},400);
+      const name=String(a.display_name||key.split("/").pop()).slice(0,180), mime=String(a.mime_type||"application/octet-stream").slice(0,120);
+      const kind=name.toLowerCase().includes("transcript")?"transcript":name.toLowerCase().includes("translation")?"translation":name.toLowerCase().includes("evidence")?"ai_evidence":name.toLowerCase().includes("summary")?"summary":name.toLowerCase().includes("mom")||name.toLowerCase().endsWith(".docx")?"meeting_minutes":name.toLowerCase().includes("status")?"processing_status":name.toLowerCase().includes("metadata")?"meeting_metadata":name.toLowerCase().includes("audio")||/\\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name)?"original_audio":"processor_output";
+      await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,object_key,created_at) VALUES (?,?,?,?,?,?,?,'managed_r2',?,?) ON CONFLICT(object_key) DO UPDATE SET artifact_kind=excluded.artifact_kind,display_name=excluded.display_name,mime_type=excluded.mime_type,byte_size=excluded.byte_size WHERE meeting_artifacts.meeting_id=excluded.meeting_id AND meeting_artifacts.owner_user_id=excluded.owner_user_id")
+       .bind(crypto.randomUUID(),meetingId,meeting.owner_user_id,kind,name,mime,Number(a.byte_size)||0,key,Date.now()).run();
+      indexed++;
+    }
+    return json({ok:true,indexed});
+   }
    if (request.method === "GET" && path === "/admin") return html(adminPage());
    if (request.method === "POST" && path === "/api/share-links") {
     const auth = request.headers.get("authorization") || "";
