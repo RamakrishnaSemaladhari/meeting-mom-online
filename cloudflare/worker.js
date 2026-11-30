@@ -119,12 +119,14 @@ export default {
    if (request.method === "POST" && path === "/api/session/login") {
     const denied=originDenied(request); if(denied)return denied;
     let identity, session;
-    try { identity = await verifyAccessAssertion(request, env); session = await createApplicationSession(env, identity); }
+    try { identity = await verifyAccessAssertion(request, env); }
     catch (e) {
       if (String(e.message) === "REGISTRATION_CAPACITY") return json({error:"Registrations are temporarily closed. We have reached the current free-plan capacity. Please check again later.",code:"REGISTRATION_CAPACITY"}, 403);
       return json({error:String(e.message || e)}, 401);
     }
-    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    const q=await freeTierGate(env,{workerRequest:true,d1Bytes:4096,d1Reason:"user registration or session"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    try { session = await createApplicationSession(env, identity); }
+    catch (e) { if (String(e.message) === "REGISTRATION_CAPACITY") return json({error:"Registrations are temporarily closed. We have reached the current free-plan capacity. Please check again later.",code:"REGISTRATION_CAPACITY"},403); return json({error:String(e.message||e)},401); }
     return new Response(JSON.stringify({ok:true,user:{user_id:session.user_id,email:identity.email,display_name:identity.name},expires_at:session.expires_at}), {
       status:200, headers:{...JSON_HEADERS,"set-cookie":"mom_session="+encodeURIComponent(session.session)+"; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000"}
     });
