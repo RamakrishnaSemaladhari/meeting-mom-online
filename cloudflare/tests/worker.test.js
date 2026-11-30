@@ -64,3 +64,15 @@ test("authenticated mutations reject cross-origin requests before changing data"
   }), { DB: {} });
   assert.equal(response.status, 403);
 });
+
+test("free-tier writes fail closed when account usage snapshots are missing", async () => {
+  const env = { ADMIN_TOKEN:"test-admin", DB:{ prepare(){ return { all:async()=>({results:[]}) }; } } };
+  const response = await worker.fetch(new Request("https://mom.example/api/share-links", {
+    method:"POST", headers:{"content-type":"application/json","authorization":"Bearer test-admin"},
+    body:JSON.stringify({title:"Test"})
+  }), env);
+  assert.equal(response.status,503);
+  const body=await response.json();
+  assert.equal(body.code,"FREE_TIER_MONITOR_UNAVAILABLE");
+  assert.match(body.error,/paused to prevent paid usage/i);
+});
