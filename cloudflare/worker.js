@@ -199,15 +199,15 @@ export default {
     const statusKey=row.prefix+"PROCESSING_STATUS.json";
     await env.BUCKET.put(statusKey,JSON.stringify({meeting_id:row.meeting_id,status:"QUEUED",stage:"QUEUED",progress_percent:0,message:"Audio received; waiting for processor",created_at:new Date().toISOString()},null,2),{httpMetadata:{contentType:"application/json"}});
     const payload={meeting_id:row.meeting_id,meeting_folder_id:row.prefix,audio_folder_id:row.prefix+"AUDIO/",audio_file_id:row.object_key,metadata_file_id:metadataKey,storage_backend:"r2"};
-    await dispatch(env,payload);
     await env.DB.prepare("UPDATE upload_intents SET state='queued' WHERE id=?").bind(id).run();
     await env.DB.prepare("UPDATE share_links SET used_count=used_count+1 WHERE token_hash=?").bind(hash).run();
     if(row.owner_user_id){
       const meta=JSON.parse(row.metadata_json||"{}"), now=Date.now();
-      await env.DB.prepare("INSERT INTO meeting_records (meeting_id,owner_user_id,title,meeting_date,created_at,storage_kind,storage_prefix) VALUES (?,?,?,?,?,'managed_r2',?)").bind(row.meeting_id,row.owner_user_id,cleanTitle(meta.title),String(meta.date||"").slice(0,10),now,row.prefix).run();
+      await env.DB.prepare("INSERT INTO meeting_records (meeting_id,owner_user_id,title,meeting_date,created_at,storage_kind,storage_prefix) VALUES (?,?,?,?,?,'managed_r2',?) ON CONFLICT(meeting_id) DO UPDATE SET title=excluded.title,meeting_date=excluded.meeting_date").bind(row.meeting_id,row.owner_user_id,cleanTitle(meta.title),String(meta.date||"").slice(0,10),now,row.prefix).run();
       const entries=[["original_audio",row.file_name,row.mime_type,row.size_bytes,row.object_key],["meeting_metadata","meeting_metadata.json","application/json",row.metadata_json.length,metadataKey],["processing_status","PROCESSING_STATUS.json","application/json",null,statusKey]];
-      for(const [kind,name,mimeType,sizeBytes,key] of entries){await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,object_key,created_at) VALUES (?,?,?,?,?,?,?,'managed_r2',?,?)").bind(crypto.randomUUID(),row.meeting_id,row.owner_user_id,kind,name,mimeType,sizeBytes,key,now).run();}
+      for(const [kind,name,mimeType,sizeBytes,key] of entries){await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,object_key,created_at) VALUES (?,?,?,?,?,?,?,'managed_r2',?,?) ON CONFLICT(object_key) DO UPDATE SET byte_size=excluded.byte_size WHERE meeting_artifacts.meeting_id=excluded.meeting_id AND meeting_artifacts.owner_user_id=excluded.owner_user_id").bind(crypto.randomUUID(),row.meeting_id,row.owner_user_id,kind,name,mimeType,sizeBytes,key,now).run();}
     }
+    await dispatch(env,payload);
     return json({ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id});
    }
    return json({error:"Not found"},404);
