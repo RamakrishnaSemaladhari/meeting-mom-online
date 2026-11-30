@@ -21,13 +21,13 @@
    - `R2_ACCESS_KEY_ID`
    - `R2_SECRET_ACCESS_KEY`
    - `R2_BUCKET=meeting-mom-private`
-   - `STORAGE_BACKEND=r2`
+   - GitHub repository variable `STORAGE_BACKEND=r2`
 6. Add Worker URL as the Meeting MoM upload gateway in the web application when ready.
 
 ## Shared-link security
 - Link tokens are 256-bit random values. Only SHA-256 hashes are stored in D1.
 - Default expiry is 24 hours; admin can choose 1–168 hours.
-- Links allow one completed upload, with an administrator-selected size cap (default 500 MB, maximum 2 GB).
+- Links allow one completed upload, with an administrator-selected size cap (default 90 MB, maximum 90 MB; this stays below the standard Workers request-body limit).
 - The bucket remains private. Audio is uploaded via an authenticated Worker stream; no R2 keys are exposed to guests.
 - Do not place meeting content or tokens in public GitHub artifacts/logs.
 
