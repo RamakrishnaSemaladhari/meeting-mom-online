@@ -59,13 +59,19 @@ export default {
     await revokeApplicationSession(request, env);
     return new Response(JSON.stringify({ok:true}), {status:200,headers:{...JSON_HEADERS,"set-cookie":"mom_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"}});
    }
+   if (request.method === "GET" && path === "/api/export-all/manifest") {
+    let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
+    const meetings = await env.DB.prepare("SELECT meeting_id,title,meeting_date,created_at,storage_kind FROM meeting_records WHERE owner_user_id=? AND deleted_at IS NULL ORDER BY meeting_date DESC,created_at DESC").bind(user.user_id).all();
+    const artifacts = await env.DB.prepare("SELECT artifact_id,meeting_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,external_url,external_file_id,created_at FROM meeting_artifacts WHERE owner_user_id=? ORDER BY created_at").bind(user.user_id).all();
+    return json({ok:true,manifest_version:1,exported_at:new Date().toISOString(),meetings:meetings.results||[],artifacts:(artifacts.results||[]).map(a=>({...a,download_url:a.storage_kind==="managed_r2"?"/api/export-artifact/"+encodeURIComponent(a.artifact_id):null})),note:"External files are references only and remain in their original storage. Downloadable managed files are served individually; this manifest does not create a ZIP archive."});
+   }
    if (request.method === "GET" && path.startsWith("/api/export/") && path.endsWith("/manifest")) {
     let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
     const meetingId = path.slice("/api/export/".length, -"/manifest".length).replace(/\/$/,"");
     const meeting = await env.DB.prepare("SELECT meeting_id,title,meeting_date,created_at,storage_kind FROM meeting_records WHERE meeting_id=? AND owner_user_id=? AND deleted_at IS NULL").bind(meetingId,user.user_id).first();
     if (!meeting) return json({error:"Meeting not found."},404);
     const artifacts = await env.DB.prepare("SELECT artifact_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,external_url,external_file_id,created_at FROM meeting_artifacts WHERE meeting_id=? AND owner_user_id=? ORDER BY created_at").bind(meetingId,user.user_id).all();
-    return json({ok:true,manifest_version:1,meeting,artifacts:artifacts.results||[],note:"Only artifacts listed here are included. External references remain in their original storage."});
+    return json({ok:true,manifest_version:1,meeting,artifacts:(artifacts.results||[]).map(a=>({...a,download_url:a.storage_kind==="managed_r2"?"/api/export-artifact/"+encodeURIComponent(a.artifact_id):null})),note:"Only artifacts listed here are included. External references remain in their original storage."});
    }
    if (request.method === "GET" && path.startsWith("/api/export-artifact/")) {
     let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
