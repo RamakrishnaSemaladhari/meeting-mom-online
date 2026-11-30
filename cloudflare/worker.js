@@ -8,6 +8,13 @@ async function sha(value) { return b64url(await crypto.subtle.digest("SHA-256", 
 function safeName(s) { return String(s || "meeting-audio").replace(/[^a-zA-Z0-9._ -]/g,"_").replace(/\s+/g," ").slice(0,140) || "meeting-audio"; }
 function cleanTitle(s) { return String(s || "Untitled Meeting").replace(/[\\/:*?"<>|#%{}~&]/g,"_").trim().slice(0,120) || "Untitled Meeting"; }
 function randomToken() { const a = new Uint8Array(32); crypto.getRandomValues(a); return b64url(a); }
+function sameOrigin(request) { const origin=request.headers.get("origin"); return !origin || origin===new URL(request.url).origin; }
+function originDenied(request) { return !sameOrigin(request) ? json({error:"Cross-origin request blocked."},403) : null; }
+function appPage() {
+ const content = `<h1>Meeting MoM</h1><p id="who">Checking your secure session…</p><section><h2>Your meetings</h2><button id="refresh">Refresh meetings</button><div id="meetings"></div></section><section><h2>Share a recording for processing</h2><form id="share"><label>Meeting title</label><input name="title" maxlength="120" required><label>Link validity (hours)</label><input name="ttl" type="number" min="1" max="168" value="24"><label>Maximum file size (MB)</label><input name="size" type="number" min="1" max="90" value="90"><button>Create guest upload link</button></form><p id="shareout"></p></section><section><h2>Link an earlier meeting</h2><p>A link is a reference only. It does not authorize Meeting MoM to read a private drive file.</p><form id="external"><label>Meeting title</label><input name="title" required maxlength="120><label>External share URL</label><input name="url" type="url" required><label>Provider</label><input name="provider" placeholder="Google Drive / OneDrive / Dropbox"><label>Meeting date</label><input name="date" type="date"><label>Compact action history (JSON, optional)</label><textarea name="snapshot" rows="4" placeholder='[{"action_id":"A1","action":"Confirm supplier quote","owner":"Name","status":"open","evidence_note":""}]'></textarea><button>Save external reference</button></form><p id="extout"></p></section><section><h2>Export all my data</h2><button id="export">Download all available files</button><p id="exportout"></p></section><button id="logout">Sign out</button>`;
++ const script = `async function api(path,opts={}){const r=await fetch(path,{credentials:'same-origin',...opts});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||'Request failed');return d;}async function load(){const m=await api('/api/session/me');document.getElementById('who').textContent='Signed in as '+m.user.email;const d=await api('/api/meetings');const root=document.getElementById('meetings');root.replaceChildren();if(!d.meetings.length){root.textContent='No meetings registered yet.';return;}for(const x of d.meetings){const el=document.createElement('article');const h=document.createElement('h3');h.textContent=x.title+' — '+(x.meeting_date||'date not set');const p=document.createElement('p');p.textContent=x.storage_kind;const b=document.createElement('button');b.textContent='Download meeting manifest';b.onclick=()=>location.href='/api/export/'+encodeURIComponent(x.meeting_id)+'/manifest';el.append(h,p,b);root.append(el);}}document.getElementById('refresh').onclick=()=>load().catch(e=>alert(e.message));load().catch(e=>{document.getElementById('who').textContent='Authentication required. Open this app through your organisation’s Cloudflare Access sign-in, then reload.';});document.getElementById('share').onsubmit=async e=>{e.preventDefault();const f=e.target,o=document.getElementById('shareout');try{const d=await api('/api/share-links',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:f.elements.title.value,ttl_hours:+f.elements.ttl.value,max_upload_bytes:+f.elements.size.value*1048576})});const a=document.createElement('a');a.href=d.url;a.textContent=location.origin+d.url;o.replaceChildren(a);}catch(x){o.textContent=x.message;}};document.getElementById('external').onsubmit=async e=>{e.preventDefault();const f=e.target,o=document.getElementById('extout');try{const snapshot=f.elements.snapshot.value.trim()?JSON.parse(f.elements.snapshot.value):{};const d=await api('/api/external-references',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:f.elements.title.value,url:f.elements.url.value,provider:f.elements.provider.value,meeting_date:f.elements.date.value,continuity_snapshot:snapshot})});o.textContent='External reference saved: '+d.meeting_id;f.reset();await load();}catch(x){o.textContent=x.message;}};document.getElementById('export').onclick=async()=>{const o=document.getElementById('exportout');try{const d=await api('/api/export-all/manifest');const blob=new Blob([JSON.stringify(d,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='meeting-mom-export-manifest.json';a.click();let n=0;for(const x of d.artifacts){if(!x.download_url)continue;const r=await fetch(x.download_url,{credentials:'same-origin'});if(!r.ok)continue;const b=await r.blob();const u=URL.createObjectURL(b),link=document.createElement('a');link.href=u;link.download=x.display_name||('artifact-'+x.artifact_id);link.click();URL.revokeObjectURL(u);n++;}o.textContent='Manifest downloaded. Requested '+n+' available files; check browser download permissions.';}catch(e){o.textContent=e.message;}};document.getElementById('logout').onclick=async()=>{await api('/api/session/logout',{method:'POST'});location.reload();};`;
+ return html(page("Meeting MoM",content,script));
+}
 function page(title, content, script = "") { return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>
 :root{color-scheme:light dark;font:16px system-ui}body{margin:0;background:#101827;color:#eef2ff;display:grid;min-height:100vh;place-items:center}.card{width:min(92vw,620px);box-sizing:border-box;background:#1b2638;border:1px solid #34445e;border-radius:18px;padding:28px;box-shadow:0 18px 60px #0005}h1{font-size:1.5rem;margin:0 0 8px}p{color:#b7c4d9;line-height:1.5}label{display:block;margin:16px 0 6px;color:#d9e2f1}input,textarea,button{font:inherit;width:100%;box-sizing:border-box;border-radius:10px;padding:12px;border:1px solid #53637d;background:#101827;color:#eef2ff}button{margin-top:20px;background:#2563eb;border:0;font-weight:650;cursor:pointer}button:disabled{opacity:.5}small{color:#aab8cc}.status{margin-top:16px;white-space:pre-wrap;color:#9ed5b0}.bar{height:8px;background:#34445e;border-radius:8px;overflow:hidden;margin-top:12px}.bar>i{display:block;height:100%;width:0;background:#60a5fa;transition:width .2s}a{color:#93c5fd}
 </style><main class="card">${content}</main><script>${script}</script></html>`; }
@@ -40,7 +47,9 @@ export default {
   const url = new URL(request.url), path = url.pathname;
   try {
    if (request.method === "GET" && path === "/health") return json({ok:true,service:"meeting-mom-r2-gateway",storage:"r2"});
+   if (request.method === "GET" && path === "/app") return appPage();
    if (request.method === "POST" && path === "/api/session/login") {
+    const denied=originDenied(request); if(denied)return denied;
     let identity, session;
     try { identity = await verifyAccessAssertion(request, env); session = await createApplicationSession(env, identity); }
     catch (e) {
@@ -56,8 +65,14 @@ export default {
     catch (e) { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
    }
    if (request.method === "POST" && path === "/api/session/logout") {
+    const denied=originDenied(request); if(denied)return denied;
     await revokeApplicationSession(request, env);
     return new Response(JSON.stringify({ok:true}), {status:200,headers:{...JSON_HEADERS,"set-cookie":"mom_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"}});
+   }
+   if (request.method === "GET" && path === "/api/meetings") {
+    let user; try { user=await requireApplicationUser(request,env); } catch { return json({error:"Authentication required."},401); }
+    const rows=await env.DB.prepare("SELECT meeting_id,title,meeting_date,created_at,storage_kind FROM meeting_records WHERE owner_user_id=? AND deleted_at IS NULL ORDER BY meeting_date DESC,created_at DESC").bind(user.user_id).all();
+    return json({ok:true,meetings:rows.results||[]});
    }
    if (request.method === "GET" && path === "/api/export-all/manifest") {
     let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
@@ -86,6 +101,7 @@ export default {
     return new Response(object.body,{status:200,headers:{"content-type":artifact.mime_type||"application/octet-stream","content-length":String(object.size),"content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(safe),"cache-control":"no-store","x-content-type-options":"nosniff"}});
    }
    if (request.method === "POST" && path === "/api/external-references") {
+    const denied=originDenied(request); if(denied)return denied;
     let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
     const body = await request.json();
     let parsed; try { parsed = new URL(String(body.url||"")); } catch { return json({error:"A valid external file URL is required."},400); }
@@ -112,11 +128,14 @@ export default {
    if (request.method === "GET" && path === "/admin") return html(adminPage());
    if (request.method === "POST" && path === "/api/share-links") {
     const auth = request.headers.get("authorization") || "";
-    if (!env.ADMIN_TOKEN || auth !== "Bearer " + env.ADMIN_TOKEN) return json({error:"Unauthorized"},401);
+    let ownerUserId=null;
+    if (env.ADMIN_TOKEN && auth === "Bearer " + env.ADMIN_TOKEN) { ownerUserId=null; }
+    else { try { const user=await requireApplicationUser(request,env); ownerUserId=user.user_id; } catch { return json({error:"Authentication required."},401); } }
+    const denied=originDenied(request); if(denied)return denied;
     const body = await request.json(), token = randomToken(), hash = await sha(token);
     const ttl = Math.min(168,Math.max(1,Number(body.ttl_hours)||24))*3600000, expires = Date.now()+ttl;
     const maxBytes = Math.min(90*1024*1024,Math.max(1,Number(body.max_upload_bytes)||90*1024*1024));
-    await env.DB.prepare("INSERT INTO share_links (token_hash, created_at, expires_at, max_upload_bytes, max_uses, used_count, disabled, title) VALUES (?, ?, ?, ?, 1, 0, 0, ?)").bind(hash,Date.now(),expires,maxBytes,cleanTitle(body.title)).run();
+    await env.DB.prepare("INSERT INTO share_links (token_hash, created_at, expires_at, max_upload_bytes, max_uses, used_count, disabled, title, owner_user_id) VALUES (?, ?, ?, ?, 1, 0, 0, ?, ?)").bind(hash,Date.now(),expires,maxBytes,cleanTitle(body.title),ownerUserId).run();
     return json({ok:true,url:"/share/"+token,expires_at:expires,max_upload_bytes:maxBytes});
    }
    if (request.method === "GET" && path.startsWith("/share/")) {
@@ -134,7 +153,8 @@ export default {
     const id = crypto.randomUUID(), meetingId = new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z")+"_"+crypto.randomUUID().slice(0,8);
     const prefix = "meetings/"+meetingId+"/", key = prefix+"AUDIO/"+name;
     const metadata = {...(body.metadata||{}),meeting_id:meetingId,title:cleanTitle(body.metadata?.title),created_at:new Date().toISOString(),language_mode:"auto"};
-    await env.DB.prepare("INSERT INTO upload_intents (id, token_hash, meeting_id, object_key, prefix, file_name, mime_type, size_bytes, metadata_json, created_at, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created')").bind(id,await sha(token),meetingId,key,prefix,name,mime,size,JSON.stringify(metadata),Date.now()).run();
+    const shareOwner=await env.DB.prepare("SELECT owner_user_id FROM share_links WHERE token_hash=?").bind(await sha(token)).first();
+    await env.DB.prepare("INSERT INTO upload_intents (id, token_hash, meeting_id, object_key, prefix, file_name, mime_type, size_bytes, metadata_json, created_at, state, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', ?)").bind(id,await sha(token),meetingId,key,prefix,name,mime,size,JSON.stringify(metadata),Date.now(),shareOwner?.owner_user_id||null).run();
     return json({ok:true,upload_id:id,upload_url:"/api/upload/"+id});
    }
    if (request.method === "PUT" && path.startsWith("/api/upload/")) {
@@ -163,6 +183,12 @@ export default {
     await dispatch(env,payload);
     await env.DB.prepare("UPDATE upload_intents SET state='queued' WHERE id=?").bind(id).run();
     await env.DB.prepare("UPDATE share_links SET used_count=used_count+1 WHERE token_hash=?").bind(hash).run();
+    if(row.owner_user_id){
+      const meta=JSON.parse(row.metadata_json||"{}"), now=Date.now();
+      await env.DB.prepare("INSERT INTO meeting_records (meeting_id,owner_user_id,title,meeting_date,created_at,storage_kind,storage_prefix) VALUES (?,?,?,?,?,'managed_r2',?)").bind(row.meeting_id,row.owner_user_id,cleanTitle(meta.title),String(meta.date||"").slice(0,10),now,row.prefix).run();
+      const entries=[["original_audio",row.file_name,row.mime_type,row.size_bytes,row.object_key],["meeting_metadata","meeting_metadata.json","application/json",row.metadata_json.length,metadataKey],["processing_status","PROCESSING_STATUS.json","application/json",null,statusKey]];
+      for(const [kind,name,mimeType,sizeBytes,key] of entries){await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,object_key,created_at) VALUES (?,?,?,?,?,?,?,'managed_r2',?,?)").bind(crypto.randomUUID(),row.meeting_id,row.owner_user_id,kind,name,mimeType,sizeBytes,key,now).run();}
+    }
     return json({ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id});
    }
    return json({error:"Not found"},404);
