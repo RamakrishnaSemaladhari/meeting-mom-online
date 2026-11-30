@@ -103,6 +103,7 @@ function adminPage() {
   return html(page("Meeting MoM Admin",content,script));
 }
 export default {
+ async scheduled(controller,env,ctx) { ctx.waitUntil(refreshAccountUsage(env)); },
  async fetch(request, env) {
   const url = new URL(request.url), path = url.pathname;
   try {
