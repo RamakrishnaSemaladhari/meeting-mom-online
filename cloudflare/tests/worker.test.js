@@ -76,3 +76,13 @@ test("free-tier writes fail closed when account usage snapshots are missing", as
   assert.equal(body.code,"FREE_TIER_MONITOR_UNAVAILABLE");
   assert.match(body.error,/paused to prevent paid usage/i);
 });
+
+test("portal worker does not expose public guest upload routes", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/share/token"), { APP_MODE:"portal" });
+  assert.equal(response.status,404);
+});
+
+test("guest worker does not expose authenticated portal routes", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/app"), { APP_MODE:"guest" });
+  assert.equal(response.status,404);
+});
