@@ -47,9 +47,10 @@ export async function createApplicationSession(env, identity) {
   const sessionHash = await hash(session);
   const insert = await env.DB.prepare(
     "INSERT INTO app_users (user_id, access_subject_hash, email, display_name, created_at, last_login_at) " +
-    "SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM app_users WHERE disabled=0) < 50 " +
+    "SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM app_users WHERE access_subject_hash=?) " +
+    "OR (SELECT COUNT(*) FROM app_users WHERE disabled=0) < 50 " +
     "ON CONFLICT(access_subject_hash) DO UPDATE SET email=excluded.email, display_name=excluded.display_name, last_login_at=excluded.last_login_at"
-  ).bind(userId, await hash(identity.subject), identity.email, identity.name, now, now).run();
+  ).bind(userId, await hash(identity.subject), identity.email, identity.name, now, now, await hash(identity.subject)).run();
   const user = await env.DB.prepare("SELECT user_id, disabled FROM app_users WHERE access_subject_hash=?")
     .bind(await hash(identity.subject)).first();
   if (!user) {
