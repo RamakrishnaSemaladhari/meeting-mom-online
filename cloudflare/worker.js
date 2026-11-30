@@ -110,6 +110,7 @@ export default {
    if (request.method === "GET" && path === "/health") return json({ok:true,service:"meeting-mom-r2-gateway",storage:"r2"});
    if (request.method === "GET" && path === "/app") return appPage();
    if (request.method === "POST" && path === "/api/session/login") {
+    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const denied=originDenied(request); if(denied)return denied;
     let identity, session;
     try { identity = await verifyAccessAssertion(request, env); session = await createApplicationSession(env, identity); }
@@ -163,6 +164,7 @@ export default {
     return new Response(object.body,{status:200,headers:{"content-type":artifact.mime_type||"application/octet-stream","content-length":String(object.size),"content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(safe),"cache-control":"no-store","x-content-type-options":"nosniff"}});
    }
    if (request.method === "POST" && path === "/api/external-references") {
+    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const denied=originDenied(request); if(denied)return denied;
     let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
     const body = await request.json();
@@ -191,10 +193,11 @@ export default {
     const auth=request.headers.get("authorization")||"";
     if(!env.PROCESSOR_TOKEN || auth !== "Bearer "+env.PROCESSOR_TOKEN) return json({error:"Unauthorized"},401);
     const body=await request.json(),a=Math.max(0,Math.min(100,Number(body.class_a)||0)),b=Math.max(0,Math.min(100,Number(body.class_b)||0));
-    const q=await freeTierGate(env,{classA:a,classB:b});
+    const q=await freeTierGate(env,{classA:a,classB:b,workerRequest:true});
     return q.ok?json({ok:true}):json({ok:false,error:q.message,code:q.code},q.status);
    }
    if (request.method === "POST" && path === "/internal/index-artifacts") {
+    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const auth=request.headers.get("authorization")||"";
     if(!env.PROCESSOR_TOKEN || auth !== "Bearer "+env.PROCESSOR_TOKEN) return json({error:"Unauthorized"},401);
     const body=await request.json(), meetingId=String(body.meeting_id||""), artifacts=Array.isArray(body.artifacts)?body.artifacts:[];
