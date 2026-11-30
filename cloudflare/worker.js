@@ -30,7 +30,7 @@ function uploadPage(token) {
   return html(page("Secure Meeting Upload",content,script));
 }
 function adminPage() {
-  const content = `<h1>Meeting MoM — Create Upload Link</h1><p>Administrator access is required. Create a time-limited link for a guest to upload one recording.</p><form id="f"><label>Admin token</label><input name="token" type="password" required autocomplete="off"><label>Meeting title (optional)</label><input name="title" maxlength="120" placeholder="Meeting title"><label>Link validity (hours)</label><input name="ttl" type="number" min="1" max="168" value="24"><label>Maximum audio size (MB)</label><input name="size" type="number" min="1" max="2048" value="500"><button>Create secure upload link</button></form><div class="status" id="out"></div>`;
+  const content = `<h1>Meeting MoM — Create Upload Link</h1><p>Administrator access is required. Create a time-limited link for a guest to upload one recording.</p><form id="f"><label>Admin token</label><input name="token" type="password" required autocomplete="off"><label>Meeting title (optional)</label><input name="title" maxlength="120" placeholder="Meeting title"><label>Link validity (hours)</label><input name="ttl" type="number" min="1" max="168" value="24"><label>Maximum audio size (MB)</label><input name="size" type="number" min="1" max="90" value="90"><button>Create secure upload link</button></form><div class="status" id="out"></div>`;
   const script = `document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();const f=e.target,o=document.getElementById('out');o.textContent='Creating…';const r=await fetch('/api/share-links',{method:'POST',headers:{authorization:'Bearer '+f.elements.token.value,'content-type':'application/json'},body:JSON.stringify({title:f.elements.title.value,ttl_hours:Number(f.elements.ttl.value),max_upload_bytes:Number(f.elements.size.value)*1024*1024})});const d=await r.json();if(!r.ok){o.textContent=d.error||'Failed';return;}const link=location.origin+d.url;o.innerHTML='Upload link created. Copy and share it:<br><a href="'+link+'">'+link+'</a><br>Expires: '+new Date(d.expires_at).toLocaleString();});`;
   return html(page("Meeting MoM Admin",content,script));
 }
@@ -45,7 +45,7 @@ export default {
     if (!env.ADMIN_TOKEN || auth !== "Bearer " + env.ADMIN_TOKEN) return json({error:"Unauthorized"},401);
     const body = await request.json(), token = randomToken(), hash = await sha(token);
     const ttl = Math.min(168,Math.max(1,Number(body.ttl_hours)||24))*3600000, expires = Date.now()+ttl;
-    const maxBytes = Math.min(2*1024*1024*1024,Math.max(1,Number(body.max_upload_bytes)||500*1024*1024));
+    const maxBytes = Math.min(90*1024*1024,Math.max(1,Number(body.max_upload_bytes)||90*1024*1024));
     await env.DB.prepare("INSERT INTO share_links (token_hash, created_at, expires_at, max_upload_bytes, max_uses, used_count, disabled, title) VALUES (?, ?, ?, ?, 1, 0, 0, ?)").bind(hash,Date.now(),expires,maxBytes,cleanTitle(body.title)).run();
     return json({ok:true,url:"/share/"+token,expires_at:expires,max_upload_bytes:maxBytes});
    }
