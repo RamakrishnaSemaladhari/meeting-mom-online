@@ -16,7 +16,7 @@ async function reserveCounter(env,meter,limit,period=monthKey(),amount=1){
  .bind(period,meter,amount,Date.now(),limit).first();
  return row?Number(row.used):null;
 }
-async function freeTierGate(env,{classA=0,classB=0,storageBytes=0,workerRequest=false}={}){
+async function freeTierGate(env,{classA=0,classB=0,storageBytes=0,d1Bytes=0,workerRequest=false}={}){
  const now=Date.now();
  const snapshots=await env.DB.prepare("SELECT resource,observed_bytes,observed_at,healthy FROM quota_snapshots WHERE resource IN ('d1_account','r2_bucket')").all();
  const by=Object.fromEntries((snapshots.results||[]).map(x=>[x.resource,x]));
@@ -26,7 +26,7 @@ async function freeTierGate(env,{classA=0,classB=0,storageBytes=0,workerRequest=
  }
  const pending=await env.DB.prepare("SELECT COALESCE(SUM(reserved_bytes),0) AS n FROM quota_object_reservations WHERE state='reserved'").first();
  const pendingBytes=Number(pending?.n||0);
- if(Number(by.d1_account.observed_bytes)+storageBytes>=LIMITS.d1Bytes)
+ if(Number(by.d1_account.observed_bytes)+d1Bytes>=LIMITS.d1Bytes)
   return {ok:false,status:429,code:'D1_FREE_STORAGE_LIMIT',message:'D1 storage safety limit reached. New registrations, uploads and processing submissions are paused. Existing records remain available in read-only mode.'};
  if(Number(by.r2_bucket.observed_bytes)+pendingBytes+storageBytes>=LIMITS.r2Bytes)
   return {ok:false,status:429,code:'R2_FREE_STORAGE_LIMIT',message:'R2 free storage safety limit reached. New uploads and processing submissions are paused to prevent paid usage.'};
@@ -199,8 +199,8 @@ export default {
    if (request.method === "POST" && path === "/internal/index-artifacts") {
     const auth=request.headers.get("authorization")||"";
     if(!env.PROCESSOR_TOKEN || auth !== "Bearer "+env.PROCESSOR_TOKEN) return json({error:"Unauthorized"},401);
-    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const body=await request.json(), meetingId=String(body.meeting_id||""), artifacts=Array.isArray(body.artifacts)?body.artifacts:[];
+    const q=await freeTierGate(env,{workerRequest:true,d1Bytes:Math.min(10*1024*1024,artifacts.length*1024)}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     if(!meetingId || artifacts.length>10000) return json({error:"Invalid artifact index payload."},400);
     const meeting=await env.DB.prepare("SELECT owner_user_id,storage_prefix FROM meeting_records WHERE meeting_id=? AND storage_kind='managed_r2' AND deleted_at IS NULL").bind(meetingId).first();
     if(!meeting) return json({error:"Managed meeting not found."},404);
@@ -223,7 +223,7 @@ export default {
     if (env.ADMIN_TOKEN && auth === "Bearer " + env.ADMIN_TOKEN) { ownerUserId=null; }
     else { try { const user=await requireApplicationUser(request,env); ownerUserId=user.user_id; } catch { return json({error:"Authentication required."},401); } }
     const denied=originDenied(request); if(denied)return denied;
-    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    const q=await freeTierGate(env,{workerRequest:true,d1Bytes:4096}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const body = await request.json(), token = randomToken(), hash = await sha(token);
     const ttl = Math.min(168,Math.max(1,Number(body.ttl_hours)||24))*3600000, expires = Date.now()+ttl;
     const maxBytes = Math.min(90*1024*1024,Math.max(1,Number(body.max_upload_bytes)||90*1024*1024));
@@ -242,7 +242,7 @@ export default {
     const mime = String(body.mime_type||"").toLowerCase();
     const name = safeName(body.file_name);
     if (!(mime.startsWith("audio/") || /\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name))) return json({error:"Please select an audio recording."},415);
-    const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:size}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:size,d1Bytes:8192}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const id = crypto.randomUUID(), meetingId = new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z")+"_"+crypto.randomUUID().slice(0,8);
     const prefix = "meetings/"+meetingId+"/", key = prefix+"AUDIO/"+name;
     const metadata = {...(body.metadata||{}),meeting_id:meetingId,title:cleanTitle(body.metadata?.title),created_at:new Date().toISOString(),language_mode:"auto"};
@@ -256,7 +256,7 @@ export default {
     const row = await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     const valid = await validateShare(env,token);
     if (!row || row.state !== "created" || !valid) return json({error:"Upload authorization expired or invalid."},403);
-    const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:row.size_bytes}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    const q=await freeTierGate(env,{workerRequest:true,classA:1}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const type = request.headers.get("content-type") || row.mime_type;
     if (Number(request.headers.get("content-length")||row.size_bytes) !== row.size_bytes) return json({error:"Upload size does not match the declared size."},400);
     await env.BUCKET.put(row.object_key,request.body,{httpMetadata:{contentType:type},customMetadata:{meeting_id:row.meeting_id,upload_intent_id:id}});
@@ -268,7 +268,7 @@ export default {
     const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     const valid=await validateShare(env,token);
     if(!row || row.state!=="uploaded" || !valid) return json({error:"Upload is incomplete or the link is no longer valid."},403);
-    const q=await freeTierGate(env,{workerRequest:true,classA:2,classB:1}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    const q=await freeTierGate(env,{workerRequest:true,classA:2,classB:1,d1Bytes:8192}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const obj=await env.BUCKET.head(row.object_key);
     if(!obj || obj.size!==row.size_bytes) return json({error:"Stored audio verification failed."},409);
     const metadataKey=row.prefix+"meeting_metadata.json";
