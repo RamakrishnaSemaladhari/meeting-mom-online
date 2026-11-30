@@ -1,3 +1,4 @@
+import { verifyAccessAssertion, createApplicationSession, requireApplicationUser, revokeApplicationSession } from "./auth.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
 const html = (body, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" } });
@@ -39,6 +40,63 @@ export default {
   const url = new URL(request.url), path = url.pathname;
   try {
    if (request.method === "GET" && path === "/health") return json({ok:true,service:"meeting-mom-r2-gateway",storage:"r2"});
+   if (request.method === "POST" && path === "/api/session/login") {
+    let identity, session;
+    try { identity = await verifyAccessAssertion(request, env); session = await createApplicationSession(env, identity); }
+    catch (e) {
+      if (String(e.message) === "REGISTRATION_CAPACITY") return json({error:"Registrations are temporarily closed. We have reached the current free-plan capacity. Please check again later.",code:"REGISTRATION_CAPACITY"}, 403);
+      return json({error:String(e.message || e)}, 401);
+    }
+    return new Response(JSON.stringify({ok:true,user:{user_id:session.user_id},expires_at:session.expires_at}), {
+      status:200, headers:{...JSON_HEADERS,"set-cookie":"mom_session="+encodeURIComponent(session.session)+"; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000"}
+    });
+   }
+   if (request.method === "GET" && path === "/api/session/me") {
+    try { const user = await requireApplicationUser(request, env); return json({ok:true,user:{user_id:user.user_id,email:user.email,display_name:user.display_name}}); }
+    catch (e) { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
+   }
+   if (request.method === "POST" && path === "/api/session/logout") {
+    await revokeApplicationSession(request, env);
+    return new Response(JSON.stringify({ok:true}), {status:200,headers:{...JSON_HEADERS,"set-cookie":"mom_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0"}});
+   }
+   if (request.method === "GET" && path.startsWith("/api/export/") && path.endsWith("/manifest")) {
+    let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
+    const meetingId = path.slice("/api/export/".length, -"/manifest".length).replace(/\/$/,"");
+    const meeting = await env.DB.prepare("SELECT meeting_id,title,meeting_date,created_at,storage_kind FROM meeting_records WHERE meeting_id=? AND owner_user_id=? AND deleted_at IS NULL").bind(meetingId,user.user_id).first();
+    if (!meeting) return json({error:"Meeting not found."},404);
+    const artifacts = await env.DB.prepare("SELECT artifact_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,external_url,external_file_id,created_at FROM meeting_artifacts WHERE meeting_id=? AND owner_user_id=? ORDER BY created_at").bind(meetingId,user.user_id).all();
+    return json({ok:true,manifest_version:1,meeting,artifacts:artifacts.results||[],note:"Only artifacts listed here are included. External references remain in their original storage."});
+   }
+   if (request.method === "GET" && path.startsWith("/api/export-artifact/")) {
+    let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
+    const artifactId = path.slice("/api/export-artifact/".length);
+    const artifact = await env.DB.prepare("SELECT artifact_id,display_name,mime_type,storage_kind,object_key FROM meeting_artifacts WHERE artifact_id=? AND owner_user_id=?").bind(artifactId,user.user_id).first();
+    if (!artifact) return json({error:"Artifact not found."},404);
+    if (artifact.storage_kind === "external_reference") return json({error:"This artifact is stored externally. Open its linked source instead.",external:true},409);
+    if (artifact.storage_kind !== "managed_r2" || !artifact.object_key) return json({error:"This artifact is not available in managed R2 storage."},404);
+    const object = await env.BUCKET.get(artifact.object_key);
+    if (!object) return json({error:"Stored artifact is missing."},404);
+    const safe = String(artifact.display_name||"download").replace(/[^a-zA-Z0-9._ -]/g,"_").slice(0,140);
+    return new Response(object.body,{status:200,headers:{"content-type":artifact.mime_type||"application/octet-stream","content-length":String(object.size),"content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(safe),"cache-control":"no-store","x-content-type-options":"nosniff"}});
+   }
+   if (request.method === "POST" && path === "/api/external-references") {
+    let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
+    const body = await request.json();
+    let parsed; try { parsed = new URL(String(body.url||"")); } catch { return json({error:"A valid external file URL is required."},400); }
+    if (!["https:","http:"].includes(parsed.protocol) || parsed.username || parsed.password) return json({error:"Only ordinary HTTP(S) share links are accepted."},400);
+    const snapshot = body.continuity_snapshot || {};
+    const snapshotText = JSON.stringify(snapshot);
+    if (enc.encode(snapshotText).length > 65536) return json({error:"Continuity snapshot exceeds the 64 KiB limit."},413);
+    const title = cleanTitle(body.title);
+    const meetingId = "external_"+crypto.randomUUID();
+    const referenceId = crypto.randomUUID(), now = Date.now();
+    await env.DB.prepare("INSERT INTO meeting_records (meeting_id,owner_user_id,title,meeting_date,created_at,storage_kind,external_reference_id,continuity_snapshot_json) VALUES (?,?,?,?,?,'external_reference',?,?)")
+      .bind(meetingId,user.user_id,title,String(body.meeting_date||"").slice(0,10),now,referenceId,snapshotText).run();
+    await env.DB.prepare("INSERT INTO external_meeting_references (reference_id,owner_user_id,provider,external_url,external_file_id,display_name,mime_type,byte_size,linked_meeting_id,continuity_snapshot_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+      .bind(referenceId,user.user_id,String(body.provider||"user_supplied").slice(0,40),parsed.toString(),String(body.external_file_id||"").slice(0,512),title,String(body.mime_type||"").slice(0,120),Number(body.byte_size)||null,meetingId,snapshotText,now).run();
+    return json({ok:true,meeting_id:meetingId,reference_id:referenceId,storage:"external_reference",copied_to_r2:false},201);
+   }
+
    if (request.method === "GET" && path === "/admin") return html(adminPage());
    if (request.method === "POST" && path === "/api/share-links") {
     const auth = request.headers.get("authorization") || "";
