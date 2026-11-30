@@ -2,7 +2,7 @@
 
 ## Target architecture
 - A private R2 bucket stores audio and all generated artifacts.
-- A small Cloudflare Worker issues expiring, single-use upload links. Guests need no Cloudflare account or OAuth.
+- A protected portal Worker manages users and meetings; a separate public guest Worker issues expiring, single-use upload links. Guests need no Cloudflare account or OAuth.
 - D1 stores hashed link tokens and upload-intent metadata only.
 - The Worker streams the browser's raw PUT body into R2, verifies object size, writes meeting metadata/status, and sends the existing `meeting-ready` GitHub repository_dispatch event.
 - GitHub Actions uses the S3-compatible R2 API through the existing processor storage interface. Whisper, translation, AI evidence, validation, batching and DOCX generation remain unchanged.
@@ -35,4 +35,4 @@
 Set `STORAGE_BACKEND=r2` and the four `R2_*` variables. R2Store mirrors the DriveStore methods used by the current pipeline. Existing Google Drive remains available by setting `STORAGE_BACKEND=google_drive` (the default).
 
 ## Current activation gate
-The V2 Worker is deployed but not publicly addressable (`workers_dev=false`). Cloudflare Access is not enabled on the account, the D1 Read monitor token is not available to the Worker, and processor/GitHub secrets have not been installed on this new Worker. Its quota monitor therefore fails closed and new uploads/processing cannot proceed. Do not switch the production repository variable from Google Drive. The existing production Drive path remains the fallback.
+The V2 portal Worker (`meeting-mom-v2-staging`) and guest Worker (`meeting-mom-v2-upload`) are deployed separately with `workers_dev=false`; neither is publicly addressable yet. Cloudflare Access is not enabled on the account, the D1 Read monitor token is not available to the portal Worker, and processor/GitHub secrets have not been installed on the guest Worker. The quota monitor therefore fails closed and new uploads/processing cannot proceed. Do not switch the production repository variable from Google Drive. The existing production Drive path remains the fallback.
