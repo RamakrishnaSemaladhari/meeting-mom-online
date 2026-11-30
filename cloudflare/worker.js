@@ -116,7 +116,7 @@ export default {
       if (String(e.message) === "REGISTRATION_CAPACITY") return json({error:"Registrations are temporarily closed. We have reached the current free-plan capacity. Please check again later.",code:"REGISTRATION_CAPACITY"}, 403);
       return json({error:String(e.message || e)}, 401);
     }
-    return new Response(JSON.stringify({ok:true,user:{user_id:session.user_id},expires_at:session.expires_at}), {
+    return new Response(JSON.stringify({ok:true,user:{user_id:session.user_id,email:identity.email,display_name:identity.name},expires_at:session.expires_at}), {
       status:200, headers:{...JSON_HEADERS,"set-cookie":"mom_session="+encodeURIComponent(session.session)+"; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000"}
     });
    }
