@@ -24,9 +24,11 @@ async function freeTierGate(env,{classA=0,classB=0,storageBytes=0,workerRequest=
   const s=by[key]; if(!s||!s.healthy||now-Number(s.observed_at)>LIMITS.snapshotMaxAge)
    return {ok:false,status:503,code:'FREE_TIER_MONITOR_UNAVAILABLE',message:'Monthly free usage monitor is unavailable or stale. New uploads and processing are paused to prevent paid usage. Existing meeting records remain available where service limits permit.'};
  }
+ const pending=await env.DB.prepare("SELECT COALESCE(SUM(reserved_bytes),0) AS n FROM quota_object_reservations WHERE state='reserved'").first();
+ const pendingBytes=Number(pending?.n||0);
  if(Number(by.d1_account.observed_bytes)+storageBytes>=LIMITS.d1Bytes)
   return {ok:false,status:429,code:'D1_FREE_STORAGE_LIMIT',message:'D1 storage safety limit reached. New registrations, uploads and processing submissions are paused. Existing records remain available in read-only mode.'};
- if(Number(by.r2_bucket.observed_bytes)+storageBytes>=LIMITS.r2Bytes)
+ if(Number(by.r2_bucket.observed_bytes)+pendingBytes+storageBytes>=LIMITS.r2Bytes)
   return {ok:false,status:429,code:'R2_FREE_STORAGE_LIMIT',message:'R2 free storage safety limit reached. New uploads and processing submissions are paused to prevent paid usage.'};
  if(workerRequest && await reserveCounter(env,'worker_requests',LIMITS.workerDaily,dayKey())===null)
   return {ok:false,status:429,code:'WORKERS_FREE_DAILY_LIMIT',message:'Monthly free usage limit reached. New uploads and processing submissions have been paused to prevent paid usage. Existing meeting records remain available where service limits permit.'};
@@ -61,6 +63,7 @@ async function refreshAccountUsage(env){
   }while(cursor);
   await env.DB.prepare("INSERT INTO quota_snapshots(resource,observed_bytes,observed_at,healthy,detail) VALUES('r2_bucket',?,?,1,'bucket inventory') ON CONFLICT(resource) DO UPDATE SET observed_bytes=excluded.observed_bytes,observed_at=excluded.observed_at,healthy=1,detail=excluded.detail")
    .bind(bytes,stamp).run();
+  await env.DB.prepare("UPDATE quota_object_reservations SET state='accounted' WHERE state='reserved'").run();
  }catch(e){
   await env.DB.prepare("INSERT INTO quota_snapshots(resource,observed_bytes,observed_at,healthy,detail) VALUES('r2_bucket',0,?,0,?) ON CONFLICT(resource) DO UPDATE SET observed_at=excluded.observed_at,healthy=0,detail=excluded.detail").bind(stamp,String(e.message||e).slice(0,300)).run();
  }
@@ -241,6 +244,7 @@ export default {
     const metadata = {...(body.metadata||{}),meeting_id:meetingId,title:cleanTitle(body.metadata?.title),created_at:new Date().toISOString(),language_mode:"auto"};
     const shareOwner=await env.DB.prepare("SELECT owner_user_id FROM share_links WHERE token_hash=?").bind(await sha(token)).first();
     await env.DB.prepare("INSERT INTO upload_intents (id, token_hash, meeting_id, object_key, prefix, file_name, mime_type, size_bytes, metadata_json, created_at, state, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', ?)").bind(id,await sha(token),meetingId,key,prefix,name,mime,size,JSON.stringify(metadata),Date.now(),shareOwner?.owner_user_id||null).run();
+    await env.DB.prepare("INSERT INTO quota_object_reservations(object_key,meeting_id,reserved_bytes,created_at,state) VALUES(?,?,?,?, 'reserved')").bind(key,meetingId,size,Date.now()).run();
     return json({ok:true,upload_id:id,upload_url:"/api/upload/"+id});
    }
    if (request.method === "PUT" && path.startsWith("/api/upload/")) {
