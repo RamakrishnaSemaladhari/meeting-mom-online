@@ -77,6 +77,8 @@ jobs:
       AUDIO_FOLDER_ID: ${{ github.event.client_payload.audio_folder_id }}
       MEETING_FOLDER_ID: ${{ github.event.client_payload.meeting_folder_id }}
       AUDIO_FILE_ID: ${{ github.event.client_payload.audio_file_id }}
+      MEETING_MOM_GATEWAY: ${{ vars.MEETING_MOM_GATEWAY }}
+      MEETING_MOM_PROCESSOR_TOKEN: ${{ secrets.MEETING_MOM_PROCESSOR_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -202,6 +204,9 @@ jobs:
           if ! ollama list | awk 'NR>1 {print $1}' | grep -Fxq "$AI_FINAL_MODEL"; then ollama pull "$AI_FINAL_MODEL"; fi
       - name: Final synthesis and MoM
         run: python processor/scripts/pipeline/parallel_batch.py --mode finalize
+      - name: Index all R2 meeting artifacts for user export
+        if: ${{ env.STORAGE_BACKEND == 'r2' }}
+        run: python processor/scripts/index_r2_artifacts.py
       - name: Cleanup
         if: always()
         run: rm -rf .meeting_work_parallel .meeting_work
