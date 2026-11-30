@@ -66,7 +66,7 @@ test("authenticated mutations reject cross-origin requests before changing data"
 });
 
 test("free-tier writes fail closed when account usage snapshots are missing", async () => {
-  const env = { ADMIN_TOKEN:"test-admin", DB:{ prepare(){ return { all:async()=>({results:[]}) }; } } };
+  const env = { ADMIN_TOKEN:"test-admin", GUEST_UPLOAD_BASE_URL:"https://guest.example", DB:{ prepare(){ return { all:async()=>({results:[]}) }; } } };
   const response = await worker.fetch(new Request("https://mom.example/api/share-links", {
     method:"POST", headers:{"content-type":"application/json","authorization":"Bearer test-admin"},
     body:JSON.stringify({title:"Test"})
