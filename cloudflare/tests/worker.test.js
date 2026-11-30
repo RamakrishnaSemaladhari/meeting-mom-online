@@ -19,3 +19,26 @@ test("unknown routes do not expose storage objects", async () => {
   const response = await worker.fetch(new Request("https://mom.example/anything"), {});
   assert.equal(response.status, 404);
 });
+
+test("session endpoints reject unauthenticated callers", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/api/session/me"), { DB: {} });
+  assert.equal(response.status, 401);
+});
+
+test("external meeting references cannot be created without an authenticated tenant", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/api/external-references", {
+    method:"POST", headers:{"content-type":"application/json"},
+    body:JSON.stringify({url:"https://drive.example/file/abc",title:"Prior meeting"})
+  }), { DB: {} });
+  assert.equal(response.status, 401);
+});
+
+test("export manifest cannot be enumerated without an authenticated tenant", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/api/export/meeting-123/manifest"), { DB: {} });
+  assert.equal(response.status, 401);
+});
+
+test("artifact download cannot be enumerated without an authenticated tenant", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/api/export-artifact/artifact-123"), { DB: {} });
+  assert.equal(response.status, 401);
+});
