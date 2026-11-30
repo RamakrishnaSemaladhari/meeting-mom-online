@@ -113,6 +113,9 @@ export default {
  async scheduled(controller,env,ctx) { ctx.waitUntil(refreshAccountUsage(env)); },
  async fetch(request, env) {
   const url = new URL(request.url), path = url.pathname;
+  const guestRoute = path === "/health" || path.startsWith("/share/") || path === "/api/upload-intent" || path.startsWith("/api/upload/") || path.startsWith("/api/complete/") || path === "/internal/quota-reserve" || path === "/internal/index-artifacts";
+  if (env.APP_MODE === "guest" && !guestRoute) return json({error:"Not found"},404);
+  if (env.APP_MODE === "portal" && guestRoute) return json({error:"Not found"},404);
   try {
    if (request.method === "GET" && path === "/health") return json({ok:true,service:"meeting-mom-r2-gateway",storage:"r2"});
    if (request.method === "GET" && path === "/app") return appPage();
@@ -237,7 +240,9 @@ export default {
     const ttl = Math.min(168,Math.max(1,Number(body.ttl_hours)||24))*3600000, expires = Date.now()+ttl;
     const maxBytes = Math.min(90*1024*1024,Math.max(1,Number(body.max_upload_bytes)||90*1024*1024));
     await env.DB.prepare("INSERT INTO share_links (token_hash, created_at, expires_at, max_upload_bytes, max_uses, used_count, disabled, title, owner_user_id) VALUES (?, ?, ?, ?, 1, 0, 0, ?, ?)").bind(hash,Date.now(),expires,maxBytes,cleanTitle(body.title),ownerUserId).run();
-    return json({ok:true,url:"/share/"+token,expires_at:expires,max_upload_bytes:maxBytes});
+    const guestBase=String(env.GUEST_UPLOAD_BASE_URL||"").replace(/\/$/,"");
+    if(!guestBase) return json({error:"Guest upload service is not configured; no link was created."},503);
+    return json({ok:true,url:guestBase+"/share/"+token,expires_at:expires,max_upload_bytes:maxBytes});
    }
    if (request.method === "GET" && path.startsWith("/share/")) {
     const token = path.slice(7), valid = await validateShare(env,token);
