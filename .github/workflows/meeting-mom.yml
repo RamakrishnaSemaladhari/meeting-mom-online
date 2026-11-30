@@ -77,6 +77,8 @@ jobs:
       AUDIO_FOLDER_ID: ${{ github.event.client_payload.audio_folder_id }}
       MEETING_FOLDER_ID: ${{ github.event.client_payload.meeting_folder_id }}
       AUDIO_FILE_ID: ${{ github.event.client_payload.audio_file_id }}
+      MEETING_MOM_GATEWAY: ${{ vars.MEETING_MOM_GATEWAY }}
+      MEETING_MOM_PROCESSOR_TOKEN: ${{ secrets.MEETING_MOM_PROCESSOR_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -231,6 +233,8 @@ jobs:
       AUDIO_FOLDER_ID: ${{ github.event.client_payload.audio_folder_id }}
       MEETING_FOLDER_ID: ${{ github.event.client_payload.meeting_folder_id }}
       AUDIO_FILE_ID: ${{ github.event.client_payload.audio_file_id }}
+      MEETING_MOM_GATEWAY: ${{ vars.MEETING_MOM_GATEWAY }}
+      MEETING_MOM_PROCESSOR_TOKEN: ${{ secrets.MEETING_MOM_PROCESSOR_TOKEN }}
       FAILED_ERROR_CODE: MOM-021
       FAILED_STEP: ${{ needs.prepare.result != 'success' && 'prepare' || needs.parallel-batches.result != 'success' && 'parallel-batches' || 'finalize' }}
     steps:
