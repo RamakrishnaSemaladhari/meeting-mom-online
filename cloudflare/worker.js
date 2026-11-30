@@ -92,8 +92,14 @@ export default {
     const referenceId = crypto.randomUUID(), now = Date.now();
     await env.DB.prepare("INSERT INTO meeting_records (meeting_id,owner_user_id,title,meeting_date,created_at,storage_kind,external_reference_id,continuity_snapshot_json) VALUES (?,?,?,?,?,'external_reference',?,?)")
       .bind(meetingId,user.user_id,title,String(body.meeting_date||"").slice(0,10),now,referenceId,snapshotText).run();
+    const provider = String(body.provider||"user_supplied").slice(0,40);
+    const externalFileId = String(body.external_file_id||"").slice(0,512);
+    const mimeType = String(body.mime_type||"").slice(0,120);
+    const byteSize = Number(body.byte_size)||null;
     await env.DB.prepare("INSERT INTO external_meeting_references (reference_id,owner_user_id,provider,external_url,external_file_id,display_name,mime_type,byte_size,linked_meeting_id,continuity_snapshot_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
-      .bind(referenceId,user.user_id,String(body.provider||"user_supplied").slice(0,40),parsed.toString(),String(body.external_file_id||"").slice(0,512),title,String(body.mime_type||"").slice(0,120),Number(body.byte_size)||null,meetingId,snapshotText,now).run();
+      .bind(referenceId,user.user_id,provider,parsed.toString(),externalFileId,title,mimeType,byteSize,meetingId,snapshotText,now).run();
+    await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,external_url,external_file_id,created_at) VALUES (?,?,?,?,?,?,?,'external_reference',?,?,?)")
+      .bind(crypto.randomUUID(),meetingId,user.user_id,String(body.artifact_kind||"external_meeting_file").slice(0,60),title,mimeType,byteSize,parsed.toString(),externalFileId,now).run();
     return json({ok:true,meeting_id:meetingId,reference_id:referenceId,storage:"external_reference",copied_to_r2:false},201);
    }
 
