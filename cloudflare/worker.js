@@ -8,6 +8,63 @@ async function sha(value) { return b64url(await crypto.subtle.digest("SHA-256", 
 function safeName(s) { return String(s || "meeting-audio").replace(/[^a-zA-Z0-9._ -]/g,"_").replace(/\s+/g," ").slice(0,140) || "meeting-audio"; }
 function cleanTitle(s) { return String(s || "Untitled Meeting").replace(/[\\/:*?"<>|#%{}~&]/g,"_").trim().slice(0,120) || "Untitled Meeting"; }
 function randomToken() { const a = new Uint8Array(32); crypto.getRandomValues(a); return b64url(a); }
+const LIMITS={d1Bytes:4.8*1024**3,r2Bytes:9*1024**3,r2A:700000,r2B:7000000,workerDaily:90000,snapshotMaxAge:6*60*60*1000};
+function monthKey(){return new Date().toISOString().slice(0,7);}
+function dayKey(){return new Date().toISOString().slice(0,10);}
+async function reserveCounter(env,meter,limit,period=monthKey(),amount=1){
+ const row=await env.DB.prepare("INSERT INTO quota_counters(period_key,meter,used,updated_at) VALUES(?,?,?,?) ON CONFLICT(period_key,meter) DO UPDATE SET used=used+excluded.used,updated_at=excluded.updated_at WHERE quota_counters.used+excluded.used<=? RETURNING used")
+ .bind(period,meter,amount,Date.now(),limit).first();
+ return row?Number(row.used):null;
+}
+async function freeTierGate(env,{classA=0,classB=0,storageBytes=0,workerRequest=false}={}){
+ const now=Date.now();
+ const snapshots=await env.DB.prepare("SELECT resource,observed_bytes,observed_at,healthy FROM quota_snapshots WHERE resource IN ('d1_account','r2_bucket')").all();
+ const by=Object.fromEntries((snapshots.results||[]).map(x=>[x.resource,x]));
+ for(const key of ['d1_account','r2_bucket']){
+  const s=by[key]; if(!s||!s.healthy||now-Number(s.observed_at)>LIMITS.snapshotMaxAge)
+   return {ok:false,status:503,code:'FREE_TIER_MONITOR_UNAVAILABLE',message:'Monthly free usage monitor is unavailable or stale. New uploads and processing are paused to prevent paid usage. Existing meeting records remain available where service limits permit.'};
+ }
+ if(Number(by.d1_account.observed_bytes)+storageBytes>=LIMITS.d1Bytes)
+  return {ok:false,status:429,code:'D1_FREE_STORAGE_LIMIT',message:'D1 storage safety limit reached. New registrations, uploads and processing submissions are paused. Existing records remain available in read-only mode.'};
+ if(Number(by.r2_bucket.observed_bytes)+storageBytes>=LIMITS.r2Bytes)
+  return {ok:false,status:429,code:'R2_FREE_STORAGE_LIMIT',message:'R2 free storage safety limit reached. New uploads and processing submissions are paused to prevent paid usage.'};
+ if(workerRequest && await reserveCounter(env,'worker_requests',LIMITS.workerDaily,dayKey())===null)
+  return {ok:false,status:429,code:'WORKERS_FREE_DAILY_LIMIT',message:'Monthly free usage limit reached. New uploads and processing submissions have been paused to prevent paid usage. Existing meeting records remain available where service limits permit.'};
+ if(classA && await reserveCounter(env,'r2_class_a',LIMITS.r2A,monthKey(),classA)===null)
+  return {ok:false,status:429,code:'R2_CLASS_A_LIMIT',message:'Monthly free usage limit reached. New uploads and processing submissions have been paused to prevent paid usage. Existing meeting records remain available where service limits permit.'};
+ if(classB && await reserveCounter(env,'r2_class_b',LIMITS.r2B,monthKey(),classB)===null)
+  return {ok:false,status:429,code:'R2_CLASS_B_LIMIT',message:'Monthly free usage limit reached. New uploads and processing submissions have been paused to prevent paid usage. Existing meeting records remain available where service limits permit.'};
+ return {ok:true};
+}
+async function refreshAccountUsage(env){
+ const stamp=Date.now();
+ try{
+  if(!env.CF_ACCOUNT_API_TOKEN||!env.CF_ACCOUNT_ID) throw new Error('Account usage API token is not configured.');
+  const r=await fetch('https://api.cloudflare.com/client/v4/accounts/'+env.CF_ACCOUNT_ID+'/d1/database?per_page=100',{headers:{authorization:'Bearer '+env.CF_ACCOUNT_API_TOKEN}});
+  if(!r.ok) throw new Error('Account-wide D1 usage API returned HTTP '+r.status);
+  const d=await r.json(); if(!d.success) throw new Error('Account-wide D1 usage API returned an error.');
+  const dbs=d.result||[]; if(!dbs.length) throw new Error('D1 database inventory is empty.');
+  const total=dbs.reduce((n,x)=>n+Number(x.file_size||0),0);
+  await env.DB.prepare("INSERT INTO quota_snapshots(resource,observed_bytes,observed_at,healthy,detail) VALUES('d1_account',?,?,1,?) ON CONFLICT(resource) DO UPDATE SET observed_bytes=excluded.observed_bytes,observed_at=excluded.observed_at,healthy=1,detail=excluded.detail")
+   .bind(total,stamp,JSON.stringify({databases:dbs.length})).run();
+ }catch(e){
+  await env.DB.prepare("INSERT INTO quota_snapshots(resource,observed_bytes,observed_at,healthy,detail) VALUES('d1_account',0,?,0,?) ON CONFLICT(resource) DO UPDATE SET observed_at=excluded.observed_at,healthy=0,detail=excluded.detail").bind(stamp,String(e.message||e).slice(0,300)).run();
+ }
+ try{
+  let cursor,bytes=0;
+  do{
+   const gate=await reserveCounter(env,'r2_class_a',LIMITS.r2A,monthKey());
+   if(gate===null) throw new Error('R2 Class A safety ceiling reached during storage measurement.');
+   const page=await env.BUCKET.list({limit:1000,cursor});
+   for(const o of page.objects||[]) bytes+=Number(o.size||0);
+   cursor=page.truncated?page.cursor:undefined;
+  }while(cursor);
+  await env.DB.prepare("INSERT INTO quota_snapshots(resource,observed_bytes,observed_at,healthy,detail) VALUES('r2_bucket',?,?,1,'bucket inventory') ON CONFLICT(resource) DO UPDATE SET observed_bytes=excluded.observed_bytes,observed_at=excluded.observed_at,healthy=1,detail=excluded.detail")
+   .bind(bytes,stamp).run();
+ }catch(e){
+  await env.DB.prepare("INSERT INTO quota_snapshots(resource,observed_bytes,observed_at,healthy,detail) VALUES('r2_bucket',0,?,0,?) ON CONFLICT(resource) DO UPDATE SET observed_at=excluded.observed_at,healthy=0,detail=excluded.detail").bind(stamp,String(e.message||e).slice(0,300)).run();
+ }
+}
 function sameOrigin(request) { const origin=request.headers.get("origin"); return !origin || origin===new URL(request.url).origin; }
 function originDenied(request) { return !sameOrigin(request) ? json({error:"Cross-origin request blocked."},403) : null; }
 function appPage() {
@@ -89,6 +146,7 @@ export default {
     return json({ok:true,manifest_version:1,meeting,artifacts:(artifacts.results||[]).map(a=>({...a,download_url:a.storage_kind==="managed_r2"?"/api/export-artifact/"+encodeURIComponent(a.artifact_id):null})),note:"Only artifacts listed here are included. External references remain in their original storage."});
    }
    if (request.method === "GET" && path.startsWith("/api/export-artifact/")) {
+    const q=await freeTierGate(env,{workerRequest:true,classB:1}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
     const artifactId = path.slice("/api/export-artifact/".length);
     const artifact = await env.DB.prepare("SELECT artifact_id,display_name,mime_type,storage_kind,object_key FROM meeting_artifacts WHERE artifact_id=? AND owner_user_id=?").bind(artifactId,user.user_id).first();
@@ -146,6 +204,7 @@ export default {
    }
    if (request.method === "GET" && path === "/admin") return html(adminPage());
    if (request.method === "POST" && path === "/api/share-links") {
+    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const auth = request.headers.get("authorization") || "";
     let ownerUserId=null;
     if (env.ADMIN_TOKEN && auth === "Bearer " + env.ADMIN_TOKEN) { ownerUserId=null; }
@@ -162,6 +221,7 @@ export default {
     return valid ? uploadPage(token) : html(page("Upload link unavailable","<h1>Upload link unavailable</h1><p>This link has expired, has already been used, or is invalid. Contact the meeting organiser for a new link.</p>"),410);
    }
    if (request.method === "POST" && path === "/api/upload-intent") {
+    const q=await freeTierGate(env,{workerRequest:true,classA:1}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const body = await request.json(), token = String(body.token||""), valid = await validateShare(env,token);
     if (!valid) return json({error:"This upload link is invalid, expired or already used."},410);
     const size = Number(body.size)||0;
@@ -177,6 +237,7 @@ export default {
     return json({ok:true,upload_id:id,upload_url:"/api/upload/"+id});
    }
    if (request.method === "PUT" && path.startsWith("/api/upload/")) {
+    const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:Number(request.headers.get("content-length")||0)}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const id = path.slice(11), token = (request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash = await sha(token);
     const row = await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     const valid = await validateShare(env,token);
@@ -188,6 +249,7 @@ export default {
     return json({ok:true,uploaded:true});
    }
    if (request.method === "POST" && path.startsWith("/api/complete/")) {
+    const q=await freeTierGate(env,{workerRequest:true,classA:2,classB:1}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const id=path.slice(14), token=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash=await sha(token);
     const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     const valid=await validateShare(env,token);
