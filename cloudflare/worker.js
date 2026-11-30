@@ -16,7 +16,7 @@ async function reserveCounter(env,meter,limit,period=monthKey(),amount=1){
  .bind(period,meter,amount,Date.now(),limit).first();
  return row?Number(row.used):null;
 }
-async function freeTierGate(env,{classA=0,classB=0,storageBytes=0,d1Bytes=0,workerRequest=false}={}){
+async function freeTierGate(env,{classA=0,classB=0,storageBytes=0,d1Bytes=0,d1Reason="application write",workerRequest=false}={}){
  const now=Date.now();
  const snapshots=await env.DB.prepare("SELECT resource,observed_bytes,observed_at,healthy FROM quota_snapshots WHERE resource IN ('d1_account','r2_bucket')").all();
  const by=Object.fromEntries((snapshots.results||[]).map(x=>[x.resource,x]));
@@ -26,16 +26,23 @@ async function freeTierGate(env,{classA=0,classB=0,storageBytes=0,d1Bytes=0,work
  }
  const pending=await env.DB.prepare("SELECT COALESCE(SUM(reserved_bytes),0) AS n FROM quota_object_reservations WHERE state='reserved'").first();
  const pendingBytes=Number(pending?.n||0);
- if(Number(by.d1_account.observed_bytes)+d1Bytes>=LIMITS.d1Bytes)
+ const d1Pending=await env.DB.prepare("SELECT COALESCE(SUM(reserved_bytes),0) AS n FROM quota_d1_reservations WHERE state='reserved'").first();
+ const d1PendingBytes=Number(d1Pending?.n||0);
+ if(Number(by.d1_account.observed_bytes)+d1PendingBytes+d1Bytes>=LIMITS.d1Bytes)
   return {ok:false,status:429,code:'D1_FREE_STORAGE_LIMIT',message:'D1 storage safety limit reached. New registrations, uploads and processing submissions are paused. Existing records remain available in read-only mode.'};
  if(Number(by.r2_bucket.observed_bytes)+pendingBytes+storageBytes>=LIMITS.r2Bytes)
   return {ok:false,status:429,code:'R2_FREE_STORAGE_LIMIT',message:'R2 free storage safety limit reached. New uploads and processing submissions are paused to prevent paid usage.'};
+ if(await reserveCounter(env,'d1_rows_read',4500000,dayKey(),3)===null)
+  return {ok:false,status:429,code:'D1_DAILY_READ_LIMIT',message:'D1 daily free read limit reached. New uploads and processing submissions are paused until the daily reset.'};
+ if(await reserveCounter(env,'d1_rows_written',90000,dayKey(),5)===null)
+  return {ok:false,status:429,code:'D1_DAILY_WRITE_LIMIT',message:'D1 daily free write limit reached. New uploads and processing submissions are paused until the daily reset.'};
  if(workerRequest && await reserveCounter(env,'worker_requests',LIMITS.workerDaily,dayKey())===null)
   return {ok:false,status:429,code:'WORKERS_FREE_DAILY_LIMIT',message:'Monthly free usage limit reached. New uploads and processing submissions have been paused to prevent paid usage. Existing meeting records remain available where service limits permit.'};
  if(classA && await reserveCounter(env,'r2_class_a',LIMITS.r2A,monthKey(),classA)===null)
   return {ok:false,status:429,code:'R2_CLASS_A_LIMIT',message:'Monthly free usage limit reached. New uploads and processing submissions have been paused to prevent paid usage. Existing meeting records remain available where service limits permit.'};
  if(classB && await reserveCounter(env,'r2_class_b',LIMITS.r2B,monthKey(),classB)===null)
   return {ok:false,status:429,code:'R2_CLASS_B_LIMIT',message:'Monthly free usage limit reached. New uploads and processing submissions have been paused to prevent paid usage. Existing meeting records remain available where service limits permit.'};
+ if(d1Bytes>0) await env.DB.prepare("INSERT INTO quota_d1_reservations(reservation_id,reserved_bytes,created_at,reason,state) VALUES(?,?,?,?, 'reserved')").bind(crypto.randomUUID(),d1Bytes,Date.now(),d1Reason).run();
  return {ok:true};
 }
 async function refreshAccountUsage(env){
@@ -200,7 +207,7 @@ export default {
     const auth=request.headers.get("authorization")||"";
     if(!env.PROCESSOR_TOKEN || auth !== "Bearer "+env.PROCESSOR_TOKEN) return json({error:"Unauthorized"},401);
     const body=await request.json(), meetingId=String(body.meeting_id||""), artifacts=Array.isArray(body.artifacts)?body.artifacts:[];
-    const q=await freeTierGate(env,{workerRequest:true,d1Bytes:Math.min(10*1024*1024,artifacts.length*1024)}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    const q=await freeTierGate(env,{workerRequest:true,d1Bytes:Math.min(10*1024*1024,artifacts.length*1024),d1Reason:"processor artifact index"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     if(!meetingId || artifacts.length>10000) return json({error:"Invalid artifact index payload."},400);
     const meeting=await env.DB.prepare("SELECT owner_user_id,storage_prefix FROM meeting_records WHERE meeting_id=? AND storage_kind='managed_r2' AND deleted_at IS NULL").bind(meetingId).first();
     if(!meeting) return json({error:"Managed meeting not found."},404);
@@ -223,7 +230,7 @@ export default {
     if (env.ADMIN_TOKEN && auth === "Bearer " + env.ADMIN_TOKEN) { ownerUserId=null; }
     else { try { const user=await requireApplicationUser(request,env); ownerUserId=user.user_id; } catch { return json({error:"Authentication required."},401); } }
     const denied=originDenied(request); if(denied)return denied;
-    const q=await freeTierGate(env,{workerRequest:true,d1Bytes:4096}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    const q=await freeTierGate(env,{workerRequest:true,d1Bytes:4096,d1Reason:"guest share link"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const body = await request.json(), token = randomToken(), hash = await sha(token);
     const ttl = Math.min(168,Math.max(1,Number(body.ttl_hours)||24))*3600000, expires = Date.now()+ttl;
     const maxBytes = Math.min(90*1024*1024,Math.max(1,Number(body.max_upload_bytes)||90*1024*1024));
@@ -242,7 +249,7 @@ export default {
     const mime = String(body.mime_type||"").toLowerCase();
     const name = safeName(body.file_name);
     if (!(mime.startsWith("audio/") || /\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name))) return json({error:"Please select an audio recording."},415);
-    const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:size,d1Bytes:8192}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:size,d1Bytes:8192,d1Reason:"meeting upload intent"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const id = crypto.randomUUID(), meetingId = new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z")+"_"+crypto.randomUUID().slice(0,8);
     const prefix = "meetings/"+meetingId+"/", key = prefix+"AUDIO/"+name;
     const metadata = {...(body.metadata||{}),meeting_id:meetingId,title:cleanTitle(body.metadata?.title),created_at:new Date().toISOString(),language_mode:"auto"};
@@ -268,7 +275,7 @@ export default {
     const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     const valid=await validateShare(env,token);
     if(!row || row.state!=="uploaded" || !valid) return json({error:"Upload is incomplete or the link is no longer valid."},403);
-    const q=await freeTierGate(env,{workerRequest:true,classA:2,classB:1,d1Bytes:8192}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    const q=await freeTierGate(env,{workerRequest:true,classA:2,classB:1,d1Bytes:8192,d1Reason:"meeting completion"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const obj=await env.BUCKET.head(row.object_key);
     if(!obj || obj.size!==row.size_bytes) return json({error:"Stored audio verification failed."},409);
     const metadataKey=row.prefix+"meeting_metadata.json";
