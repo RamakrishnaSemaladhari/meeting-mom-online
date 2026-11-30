@@ -110,7 +110,6 @@ export default {
    if (request.method === "GET" && path === "/health") return json({ok:true,service:"meeting-mom-r2-gateway",storage:"r2"});
    if (request.method === "GET" && path === "/app") return appPage();
    if (request.method === "POST" && path === "/api/session/login") {
-    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const denied=originDenied(request); if(denied)return denied;
     let identity, session;
     try { identity = await verifyAccessAssertion(request, env); session = await createApplicationSession(env, identity); }
@@ -118,6 +117,7 @@ export default {
       if (String(e.message) === "REGISTRATION_CAPACITY") return json({error:"Registrations are temporarily closed. We have reached the current free-plan capacity. Please check again later.",code:"REGISTRATION_CAPACITY"}, 403);
       return json({error:String(e.message || e)}, 401);
     }
+    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     return new Response(JSON.stringify({ok:true,user:{user_id:session.user_id,email:identity.email,display_name:identity.name},expires_at:session.expires_at}), {
       status:200, headers:{...JSON_HEADERS,"set-cookie":"mom_session="+encodeURIComponent(session.session)+"; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000"}
     });
@@ -151,8 +151,8 @@ export default {
     return json({ok:true,manifest_version:1,meeting,artifacts:(artifacts.results||[]).map(a=>({...a,download_url:a.storage_kind==="managed_r2"?"/api/export-artifact/"+encodeURIComponent(a.artifact_id):null})),note:"Only artifacts listed here are included. External references remain in their original storage."});
    }
    if (request.method === "GET" && path.startsWith("/api/export-artifact/")) {
-    const q=await freeTierGate(env,{workerRequest:true,classB:1}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
+    const q=await freeTierGate(env,{workerRequest:true,classB:1}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const artifactId = path.slice("/api/export-artifact/".length);
     const artifact = await env.DB.prepare("SELECT artifact_id,display_name,mime_type,storage_kind,object_key FROM meeting_artifacts WHERE artifact_id=? AND owner_user_id=?").bind(artifactId,user.user_id).first();
     if (!artifact) return json({error:"Artifact not found."},404);
@@ -164,9 +164,9 @@ export default {
     return new Response(object.body,{status:200,headers:{"content-type":artifact.mime_type||"application/octet-stream","content-length":String(object.size),"content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(safe),"cache-control":"no-store","x-content-type-options":"nosniff"}});
    }
    if (request.method === "POST" && path === "/api/external-references") {
-    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const denied=originDenied(request); if(denied)return denied;
     let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
+    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const body = await request.json();
     let parsed; try { parsed = new URL(String(body.url||"")); } catch { return json({error:"A valid external file URL is required."},400); }
     if (!["https:","http:"].includes(parsed.protocol) || parsed.username || parsed.password) return json({error:"Only ordinary HTTP(S) share links are accepted."},400);
@@ -197,9 +197,9 @@ export default {
     return q.ok?json({ok:true}):json({ok:false,error:q.message,code:q.code},q.status);
    }
    if (request.method === "POST" && path === "/internal/index-artifacts") {
-    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const auth=request.headers.get("authorization")||"";
     if(!env.PROCESSOR_TOKEN || auth !== "Bearer "+env.PROCESSOR_TOKEN) return json({error:"Unauthorized"},401);
+    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const body=await request.json(), meetingId=String(body.meeting_id||""), artifacts=Array.isArray(body.artifacts)?body.artifacts:[];
     if(!meetingId || artifacts.length>10000) return json({error:"Invalid artifact index payload."},400);
     const meeting=await env.DB.prepare("SELECT owner_user_id,storage_prefix FROM meeting_records WHERE meeting_id=? AND storage_kind='managed_r2' AND deleted_at IS NULL").bind(meetingId).first();
@@ -218,12 +218,12 @@ export default {
    }
    if (request.method === "GET" && path === "/admin") return html(adminPage());
    if (request.method === "POST" && path === "/api/share-links") {
-    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const auth = request.headers.get("authorization") || "";
     let ownerUserId=null;
     if (env.ADMIN_TOKEN && auth === "Bearer " + env.ADMIN_TOKEN) { ownerUserId=null; }
     else { try { const user=await requireApplicationUser(request,env); ownerUserId=user.user_id; } catch { return json({error:"Authentication required."},401); } }
     const denied=originDenied(request); if(denied)return denied;
+    const q=await freeTierGate(env,{workerRequest:true}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const body = await request.json(), token = randomToken(), hash = await sha(token);
     const ttl = Math.min(168,Math.max(1,Number(body.ttl_hours)||24))*3600000, expires = Date.now()+ttl;
     const maxBytes = Math.min(90*1024*1024,Math.max(1,Number(body.max_upload_bytes)||90*1024*1024));
@@ -235,7 +235,6 @@ export default {
     return valid ? uploadPage(token) : html(page("Upload link unavailable","<h1>Upload link unavailable</h1><p>This link has expired, has already been used, or is invalid. Contact the meeting organiser for a new link.</p>"),410);
    }
    if (request.method === "POST" && path === "/api/upload-intent") {
-    const q=await freeTierGate(env,{workerRequest:true,classA:1}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const body = await request.json(), token = String(body.token||""), valid = await validateShare(env,token);
     if (!valid) return json({error:"This upload link is invalid, expired or already used."},410);
     const size = Number(body.size)||0;
@@ -243,6 +242,7 @@ export default {
     const mime = String(body.mime_type||"").toLowerCase();
     const name = safeName(body.file_name);
     if (!(mime.startsWith("audio/") || /\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name))) return json({error:"Please select an audio recording."},415);
+    const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:size}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const id = crypto.randomUUID(), meetingId = new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z")+"_"+crypto.randomUUID().slice(0,8);
     const prefix = "meetings/"+meetingId+"/", key = prefix+"AUDIO/"+name;
     const metadata = {...(body.metadata||{}),meeting_id:meetingId,title:cleanTitle(body.metadata?.title),created_at:new Date().toISOString(),language_mode:"auto"};
@@ -252,11 +252,11 @@ export default {
     return json({ok:true,upload_id:id,upload_url:"/api/upload/"+id});
    }
    if (request.method === "PUT" && path.startsWith("/api/upload/")) {
-    const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:Number(request.headers.get("content-length")||0)}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const id = path.slice(11), token = (request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash = await sha(token);
     const row = await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     const valid = await validateShare(env,token);
     if (!row || row.state !== "created" || !valid) return json({error:"Upload authorization expired or invalid."},403);
+    const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:row.size_bytes}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const type = request.headers.get("content-type") || row.mime_type;
     if (Number(request.headers.get("content-length")||row.size_bytes) !== row.size_bytes) return json({error:"Upload size does not match the declared size."},400);
     await env.BUCKET.put(row.object_key,request.body,{httpMetadata:{contentType:type},customMetadata:{meeting_id:row.meeting_id,upload_intent_id:id}});
@@ -264,11 +264,11 @@ export default {
     return json({ok:true,uploaded:true});
    }
    if (request.method === "POST" && path.startsWith("/api/complete/")) {
-    const q=await freeTierGate(env,{workerRequest:true,classA:2,classB:1}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const id=path.slice(14), token=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash=await sha(token);
     const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     const valid=await validateShare(env,token);
     if(!row || row.state!=="uploaded" || !valid) return json({error:"Upload is incomplete or the link is no longer valid."},403);
+    const q=await freeTierGate(env,{workerRequest:true,classA:2,classB:1}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const obj=await env.BUCKET.head(row.object_key);
     if(!obj || obj.size!==row.size_bytes) return json({error:"Stored audio verification failed."},409);
     const metadataKey=row.prefix+"meeting_metadata.json";
