@@ -1,6 +1,6 @@
 # Meeting MoM V2 — Free-tier capacity and fail-closed requirements
 
-Status: approved implementation requirements for the existing draft PR branch. This document does not claim that the controls are already implemented or deployed.
+Status: quota guard code and migrations are implemented on the feature branch and the separate staging Worker is deployed without a public hostname. Account-wide D1 monitor credentials and Access activation are still pending; production activation remains blocked.
 
 ## Non-negotiable billing policy
 
@@ -43,8 +43,8 @@ Status: approved implementation requirements for the existing draft PR branch. T
 
 ## Other free-tier controls
 
-- R2: application storage ceiling 9 GB; monthly Class A ceiling 800,000; monthly Class B ceiling 8,000,000. Measure usage and fail closed when limits are reached or measurement is unavailable. R2 storage is GB-month, not a monthly upload allowance.
-- Workers Free: design for no more than 100,000 requests/day and 10 ms CPU/invocation. On exhaustion, stop/reject new work; do not upgrade.
+- R2: application storage ceiling 9 GB; monthly Class A ceiling 700,000; monthly Class B ceiling 7,000,000. The Worker measures the bound bucket every 6 hours and reserves app and processor-side Class A/B operations in D1. It fails closed when snapshots are missing or stale. R2 storage is GB-month, not a monthly upload allowance.
+- Workers Free: app-level hard ceiling 90,000 counted operations/day and 10 ms CPU/invocation. This does not measure requests to other Workers in the Cloudflare account; verify account-wide usage separately. On app meter exhaustion, stop/reject new work; do not upgrade.
 - Cloudflare Access: 50 users maximum.
 - GitHub Actions: retain the public repository and current workflow strategy; preserve the existing processor baseline and test gates.
 - Existing Google Drive backend remains the production default/fallback until the R2 upload-to-processing-to-output round trip and all controls pass.
@@ -62,7 +62,7 @@ Status: approved implementation requirements for the existing draft PR branch. T
 2. Atomic 50-user cap and registration pause tested under concurrent registration attempts.
 3. Single-active-session revocation tested.
 4. Tenant isolation tested across users for D1 queries, R2 object keys, meeting history and exports.
-5. Account-wide D1 usage monitor tested with multiple D1 databases and stale/error cases.
+5. Account-wide D1 usage monitor tested with multiple D1 databases and stale/error cases; the staging Worker currently fails closed because its D1 Read API token has not yet been installed.
 6. D1 4.8 GB hard stop and read-only behavior tested.
 7. R2 and Workers usage stop controls tested.
 8. Guest upload links continue to work without exposing authenticated user data.
