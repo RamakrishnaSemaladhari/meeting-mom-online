@@ -4,9 +4,11 @@ The shared-upload Worker and D1 schema are in this directory. Follow [the R2 mig
 
 ## V2 account portal
 
-- Open `/app` on the Worker hostname. Protect the hostname with a Cloudflare Access application and an allow policy before enabling user sign-in.
+- The deployment is split: `meeting-mom-v2-staging` is the authenticated portal Worker; `meeting-mom-v2-upload` is the public guest-upload Worker. The portal points share links to the guest Worker. Keep both `workers.dev` hostnames disabled until secrets and Access are configured.
 - Set Worker variables `ACCESS_TEAM_DOMAIN` (team domain host, without scheme) and `ACCESS_AUD` (the Access application audience tag).
-- Configure the Worker secret `PROCESSOR_TOKEN`; configure the matching GitHub Actions secret `MEETING_MOM_PROCESSOR_TOKEN` and repository variable `MEETING_MOM_GATEWAY` (Worker base URL).
+- On the portal Worker, configure `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, and secret `CF_ACCOUNT_API_TOKEN` (account-scoped D1 Read only).
+- On the guest Worker, configure secrets `PROCESSOR_TOKEN` and `GITHUB_TOKEN`. Configure matching GitHub Actions secret `MEETING_MOM_PROCESSOR_TOKEN` and repository variable `MEETING_MOM_GATEWAY=https://meeting-mom-v2-upload.kingramakrishna.workers.dev`.
+- Set portal Worker variable `GUEST_UPLOAD_BASE_URL` to the same guest Worker URL.
 - The portal supports tenant-scoped meeting listings, user-owned guest upload links, external link-only references, manifests and sequential individual artifact downloads.
 - Apply D1 migrations in order: base `schema.sql`, then `0002_data_portability.sql`, `0003_auth_sessions.sql`, `0004_artifact_index.sql`, `0005_free_tier_guard.sql`, and `0006_d1_reservations.sql`.
 - Completed R2 processor runs index all objects under their meeting prefix. The Worker reserves R2 Class A/B operations and enforces a daily application request ceiling. Processor-side R2 calls reserve against the same monthly counters. The index is tenant-owned through the original meeting record. Existing legacy Drive records are not automatically imported into this D1 index.
