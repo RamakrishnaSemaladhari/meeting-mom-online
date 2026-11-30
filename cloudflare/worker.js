@@ -235,13 +235,13 @@ export default {
     if (env.ADMIN_TOKEN && auth === "Bearer " + env.ADMIN_TOKEN) { ownerUserId=null; }
     else { try { const user=await requireApplicationUser(request,env); ownerUserId=user.user_id; } catch { return json({error:"Authentication required."},401); } }
     const denied=originDenied(request); if(denied)return denied;
+    const guestBase=String(env.GUEST_UPLOAD_BASE_URL||"").replace(/\/$/,"");
+    if(!guestBase) return json({error:"Guest upload service is not configured; no link was created."},503);
     const q=await freeTierGate(env,{workerRequest:true,d1Bytes:4096,d1Reason:"guest share link"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const body = await request.json(), token = randomToken(), hash = await sha(token);
     const ttl = Math.min(168,Math.max(1,Number(body.ttl_hours)||24))*3600000, expires = Date.now()+ttl;
     const maxBytes = Math.min(90*1024*1024,Math.max(1,Number(body.max_upload_bytes)||90*1024*1024));
     await env.DB.prepare("INSERT INTO share_links (token_hash, created_at, expires_at, max_upload_bytes, max_uses, used_count, disabled, title, owner_user_id) VALUES (?, ?, ?, ?, 1, 0, 0, ?, ?)").bind(hash,Date.now(),expires,maxBytes,cleanTitle(body.title),ownerUserId).run();
-    const guestBase=String(env.GUEST_UPLOAD_BASE_URL||"").replace(/\/$/,"");
-    if(!guestBase) return json({error:"Guest upload service is not configured; no link was created."},503);
     return json({ok:true,url:guestBase+"/share/"+token,expires_at:expires,max_upload_bytes:maxBytes});
    }
    if (request.method === "GET" && path.startsWith("/share/")) {
