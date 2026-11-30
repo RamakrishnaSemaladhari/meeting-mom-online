@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS share_links (
 CREATE INDEX IF NOT EXISTS share_links_expiry ON share_links(expires_at);
 CREATE TABLE IF NOT EXISTS upload_intents (
  id TEXT PRIMARY KEY,
- token_hash TEXT NOT NULL,
+ token_hash TEXT NOT NULL UNIQUE,
  meeting_id TEXT NOT NULL UNIQUE,
  object_key TEXT NOT NULL,
  prefix TEXT NOT NULL,
