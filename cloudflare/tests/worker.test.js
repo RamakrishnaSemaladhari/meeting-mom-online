@@ -46,7 +46,12 @@ test("artifact download cannot be enumerated without an authenticated tenant", a
 test("meeting portal is served without exposing meeting data", async () => {
   const response = await worker.fetch(new Request("https://mom.example/app"), {});
   assert.equal(response.status, 200);
-  assert.match(await response.text(), /Your meetings/);
+  const page = await response.text();
+  assert.match(page, /Calendar &amp; meetings|Calendar & meetings/);
+  assert.match(page, /START RECORDING/);
+  assert.match(page, /Create guest upload link/);
+  assert.match(page, /Download all available files/);
+  assert.match(page, /Link an earlier meeting/);
 });
 
 test("processor artifact index rejects requests without its service token", async () => {
