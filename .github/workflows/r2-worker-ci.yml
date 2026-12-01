@@ -2,7 +2,7 @@ name: Meeting MoM R2 Gateway CI
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feature/cloudflare-r2-shared-upload]
     paths:
       - "cloudflare/**"
       - "processor/scripts/pipeline/r2_store.py"
