@@ -81,3 +81,12 @@ The recorder/calendar work is being developed on `feature/local-first-recorder-c
 - A manual sync must not start, stop, pause or otherwise interfere with an active recording. It may update the event's imported snapshot and show proposed changes for later review.
 - If offline, explain that sync is pending and retain the user's local edits. Retry only under user control or an explicitly enabled automatic-sync preference.
 - Include a separate **Disconnect calendar** action and explain what calendar data will be retained or deleted.
+
+## Calendar workspace implementation status (development branch)
+
+- The authenticated portal now has a responsive calendar workspace with Month, Week, 15-day, Day and Half-day selection, date navigation, meeting counts, account/source labels, editable meeting details and a separate Accounts & sync view.
+- Portable calendar import accepts .ics files exported from Outlook, Microsoft 365, Google Calendar, Apple Calendar and compatible providers. Imported events are currently retained in browser local storage; this is a local import path, not a server-side provider synchronisation service. Clearing imported data leaves manually created events intact.
+- The UI keeps Work and Personal Outlook account slots separate. Their Connect controls remain disabled until the Microsoft Entra application registration, redirect URI, delegated consent and encrypted token storage are configured. No Outlook account is represented as connected in this branch.
+- The calendar simulation button creates three clearly labelled synthetic events across two source calendars, including an overlap and an event revision update. It does not contact a real provider or create server-side meeting records.
+- Manual .ics import currently updates matching UID/source events only when they have not been edited in the app. Edited events are preserved. A later provider-backed sync must add durable server-side event identities, cancellation/deletion reconciliation, recurrence expansion, timezone-safe parsing, pagination/delta tokens and a field-level review queue before being treated as production sync.
+- This interface change does not alter the deployed Worker, D1 database, secrets, Google Drive workflow, PR #9 or production storage settings. It is an unmerged development-branch change only.
