@@ -319,3 +319,4 @@ export default {
   } catch(err) { return json({error:String(err?.message||err)},500); }
  }
 };
+// CI revalidation: calendar workspace template-literal syntax correction.
