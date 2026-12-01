@@ -49,6 +49,13 @@ test("meeting portal is served without exposing meeting data", async () => {
   const page = await response.text();
   assert.match(page, /Calendar &amp; meetings|Calendar & meetings/);
   assert.match(page, /START RECORDING/);
+  assert.match(page, /Meeting type/);
+  assert.match(page, /Settings & account management/);
+  assert.match(page, /Calling name/);
+  assert.match(page, /Official/);
+  assert.match(page, /Personal/);
+  assert.match(page, /Upcoming calendar meetings/);
+  assert.match(page, /Recorded \/ processed in app/);
   assert.match(page, /Create guest upload link/);
   assert.match(page, /Download all available files/);
   assert.match(page, /Link an earlier meeting/);
