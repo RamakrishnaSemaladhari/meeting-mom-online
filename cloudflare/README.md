@@ -99,3 +99,14 @@ The recorder/calendar work is being developed on `feature/local-first-recorder-c
 - This is not yet the complete approved local-first recorder: IndexedDB recovery after browser restart, persistent recording catalogue, quota preflight/low-storage handling, metadata editing during recording, resumable R2 chunk upload, server verification, and browser-level interruption tests remain outstanding. The UI explicitly reports that online R2 copy is not connected; no online copy is claimed.
 - Calendar import remains browser-local .ics only. Real Microsoft/Google OAuth, account selection, server-side encrypted tokens, incremental provider sync, recurrence/time-zone/cancellation reconciliation and field-level conflict review remain outstanding.
 - The staging URL still serves the deployed baseline. These changes are on the unmerged feature/local-first-recorder-calendar branch and must not be described as live until separately approved and deployed.
+
+
+### Meeting workspace settings and dashboard expansion (1 Dec 2026)
+
+- Added a visible Record meeting action that opens the Recorder workspace and creates/selects a meeting before recording. Starting directly from the Recorder also creates a meeting if none is selected.
+- Added meeting type and Official/Personal classification fields to meeting creation/editing. The type selector includes general, business, education, project, HR, research and operations choices; the Legal category remains hidden as previously requested.
+- Added a Settings tab for the preferred calling name, multiple calendar email labels, Official/Personal classification, and preferred output-location selection. Adding an email only records a local classification; it does not authenticate that mailbox or establish provider sync. OAuth connect buttons remain disabled until provider applications and secure server-side token storage are implemented.
+- Added dashboard totals for locally listed meetings, upcoming calendar events, locally recorded/processed entries and server-managed meeting records. Server-managed counts are loaded from the existing authenticated meetings API. These are not yet a full analytics/reporting dashboard and do not infer processing completion from a queued job.
+- Meeting list entries show type, Official/Personal tag, current status and local recording download action when a local recording is available.
+- Output preference choices are UI preferences only. The recorder currently saves chunks in IndexedDB and can optionally write to a user-selected folder; it does not upload its chunks to R2 or a personal cloud drive. Online R2/Drive output links must not be shown as available until their respective upload and verification flows are implemented.
+- Additional login identities, provider account OAuth, real cross-device sync, server-side calendar sync, and a full processed-output analytics dashboard remain pending. No production deployment or merge is included.
