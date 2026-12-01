@@ -90,3 +90,12 @@ The recorder/calendar work is being developed on `feature/local-first-recorder-c
 - The calendar simulation button creates three clearly labelled synthetic events across two source calendars, including an overlap and an event revision update. It does not contact a real provider or create server-side meeting records.
 - Manual .ics import currently updates matching UID/source events only when they have not been edited in the app. Edited events are preserved. A later provider-backed sync must add durable server-side event identities, cancellation/deletion reconciliation, recurrence expansion, timezone-safe parsing, pagination/delta tokens and a field-level review queue before being treated as production sync.
 - This interface change does not alter the deployed Worker, D1 database, secrets, Google Drive workflow, PR #9 or production storage settings. It is an unmerged development-branch change only.
+
+### Portal gap-fix update (1 Dec 2026)
+
+- Restored the existing guest upload-link creation, external meeting reference, export-all and sign-out controls inside a dedicated Files & continuity area; these existing API workflows must remain available as the calendar UI evolves.
+- Added welcome shortcuts for Create meeting, Import calendar and Continue previous meeting.
+- Added a first local recorder prototype. Microphone access is requested only from the explicit START RECORDING action. MediaRecorder output is written in short chunks to IndexedDB, with optional File System Access folder saving and a downloadable recording after stop.
+- This is not yet the complete approved local-first recorder: IndexedDB recovery after browser restart, persistent recording catalogue, quota preflight/low-storage handling, metadata editing during recording, resumable R2 chunk upload, server verification, and browser-level interruption tests remain outstanding. The UI explicitly reports that online R2 copy is not connected; no online copy is claimed.
+- Calendar import remains browser-local .ics only. Real Microsoft/Google OAuth, account selection, server-side encrypted tokens, incremental provider sync, recurrence/time-zone/cancellation reconciliation and field-level conflict review remain outstanding.
+- The staging URL still serves the deployed baseline. These changes are on the unmerged feature/local-first-recorder-calendar branch and must not be described as live until separately approved and deployed.
