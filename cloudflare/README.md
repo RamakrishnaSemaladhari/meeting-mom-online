@@ -69,3 +69,15 @@ The recorder/calendar work is being developed on `feature/local-first-recorder-c
 - Microphone access is a prominent, first-class recorder permission/setup option. Explain why it is needed and provide a clear “Allow microphone” action. A browser may remember the user's grant, but the app cannot silently grant or force a permission. Request access only after an explicit user gesture (the user presses Allow microphone or Start recording); never on page load, calendar sync, reminder, or automatic app opening. If already granted, do not repeatedly prompt. Recording still begins only when the user presses the separate “START RECORDING” button.
 - Provide a responsive, polished, modern AI-product interface across desktop and mobile: clear hierarchy, accessible contrast, large touch targets, responsive meeting-detail layout, persistent recording controls, visible local/online save status, and an uncluttered ready-to-record screen. Avoid decorative AI claims; any AI assistance must be labelled and grounded in actual available data.
 - The meeting title and all other meeting details remain editable while the meeting workspace is open, including during an active recording. Editing metadata must not stop, restart, or interrupt audio capture.
+
+
+### Manual calendar synchronisation
+
+- Provide a clearly visible **Sync calendar** action on the calendar/meeting dashboard, in addition to any optional automatic refresh.
+- Manual sync is always user-initiated and available on demand. Show the connected provider, last successful sync time, sync-in-progress state, number of events found/imported/updated/cancelled, and any errors.
+- Let the user choose a date range (default: upcoming 30 days) and optionally select which calendars to sync. Do not import every calendar by default without the user's selection.
+- Manual sync must be incremental where the provider supports it, using provider change tokens/delta queries; handle pagination, event updates, deletions/cancellations, time-zone changes, recurring events and duplicate events.
+- Never overwrite user-edited meeting fields silently. Present changed calendar values as a reviewable update, with field-level choices to accept or keep the existing value. Preserve user edits when the source event changes.
+- A manual sync must not start, stop, pause or otherwise interfere with an active recording. It may update the event's imported snapshot and show proposed changes for later review.
+- If offline, explain that sync is pending and retain the user's local edits. Retry only under user control or an explicitly enabled automatic-sync preference.
+- Include a separate **Disconnect calendar** action and explain what calendar data will be retained or deleted.
