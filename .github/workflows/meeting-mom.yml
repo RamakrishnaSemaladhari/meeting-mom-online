@@ -65,6 +65,11 @@ jobs:
       batch_total: ${{ steps.matrix.outputs.batch_total }}
       duration_seconds: ${{ steps.matrix.outputs.duration_seconds }}
     env:
+      STORAGE_BACKEND: ${{ github.event.client_payload.storage_backend || vars.STORAGE_BACKEND || 'google_drive' }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
       GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
       GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
       GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
@@ -72,6 +77,8 @@ jobs:
       AUDIO_FOLDER_ID: ${{ github.event.client_payload.audio_folder_id }}
       MEETING_FOLDER_ID: ${{ github.event.client_payload.meeting_folder_id }}
       AUDIO_FILE_ID: ${{ github.event.client_payload.audio_file_id }}
+      MEETING_MOM_GATEWAY: ${{ vars.MEETING_MOM_GATEWAY }}
+      MEETING_MOM_PROCESSOR_TOKEN: ${{ secrets.MEETING_MOM_PROCESSOR_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -110,6 +117,11 @@ jobs:
       matrix:
         batch_index: ${{ fromJSON(needs.prepare.outputs.matrix_json) }}
     env:
+      STORAGE_BACKEND: ${{ github.event.client_payload.storage_backend || vars.STORAGE_BACKEND || 'google_drive' }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
       GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
       GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
       GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
@@ -117,6 +129,8 @@ jobs:
       AUDIO_FOLDER_ID: ${{ github.event.client_payload.audio_folder_id }}
       MEETING_FOLDER_ID: ${{ github.event.client_payload.meeting_folder_id }}
       AUDIO_FILE_ID: ${{ github.event.client_payload.audio_file_id }}
+      MEETING_MOM_GATEWAY: ${{ vars.MEETING_MOM_GATEWAY }}
+      MEETING_MOM_PROCESSOR_TOKEN: ${{ secrets.MEETING_MOM_PROCESSOR_TOKEN }}
       BATCH_INDEX: ${{ matrix.batch_index }}
       BATCH_TOTAL: ${{ needs.prepare.outputs.batch_total }}
       MEETING_DURATION_SECONDS: ${{ needs.prepare.outputs.duration_seconds }}
@@ -156,6 +170,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
+      STORAGE_BACKEND: ${{ github.event.client_payload.storage_backend || vars.STORAGE_BACKEND || 'google_drive' }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
       GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
       GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
       GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
@@ -163,6 +182,8 @@ jobs:
       AUDIO_FOLDER_ID: ${{ github.event.client_payload.audio_folder_id }}
       MEETING_FOLDER_ID: ${{ github.event.client_payload.meeting_folder_id }}
       AUDIO_FILE_ID: ${{ github.event.client_payload.audio_file_id }}
+      MEETING_MOM_GATEWAY: ${{ vars.MEETING_MOM_GATEWAY }}
+      MEETING_MOM_PROCESSOR_TOKEN: ${{ secrets.MEETING_MOM_PROCESSOR_TOKEN }}
       BATCH_TOTAL: ${{ needs.prepare.outputs.batch_total }}
       MEETING_DURATION_SECONDS: ${{ needs.prepare.outputs.duration_seconds }}
     steps:
@@ -187,6 +208,9 @@ jobs:
           if ! ollama list | awk 'NR>1 {print $1}' | grep -Fxq "$AI_FINAL_MODEL"; then ollama pull "$AI_FINAL_MODEL"; fi
       - name: Final synthesis and MoM
         run: python processor/scripts/pipeline/parallel_batch.py --mode finalize
+      - name: Index all R2 meeting artifacts for user export
+        if: ${{ env.STORAGE_BACKEND == 'r2' }}
+        run: python processor/scripts/index_r2_artifacts.py
       - name: Cleanup
         if: always()
         run: rm -rf .meeting_work_parallel .meeting_work
@@ -197,6 +221,11 @@ jobs:
     timeout-minutes: 20
     continue-on-error: true
     env:
+      STORAGE_BACKEND: ${{ github.event.client_payload.storage_backend || vars.STORAGE_BACKEND || 'google_drive' }}
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
       GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
       GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
       GOOGLE_OAUTH_REFRESH_TOKEN: ${{ secrets.GOOGLE_OAUTH_REFRESH_TOKEN }}
@@ -204,6 +233,8 @@ jobs:
       AUDIO_FOLDER_ID: ${{ github.event.client_payload.audio_folder_id }}
       MEETING_FOLDER_ID: ${{ github.event.client_payload.meeting_folder_id }}
       AUDIO_FILE_ID: ${{ github.event.client_payload.audio_file_id }}
+      MEETING_MOM_GATEWAY: ${{ vars.MEETING_MOM_GATEWAY }}
+      MEETING_MOM_PROCESSOR_TOKEN: ${{ secrets.MEETING_MOM_PROCESSOR_TOKEN }}
       FAILED_ERROR_CODE: MOM-021
       FAILED_STEP: ${{ needs.prepare.result != 'success' && 'prepare' || needs.parallel-batches.result != 'success' && 'parallel-batches' || 'finalize' }}
     steps:

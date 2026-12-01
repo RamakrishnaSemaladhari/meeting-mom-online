@@ -18,6 +18,10 @@ class DriveStore:
 
     @classmethod
     def from_env(cls):
+        if os.environ.get("STORAGE_BACKEND", "google_drive").strip().lower() == "r2":
+            from .r2_store import R2Store
+            return R2Store.from_env()
+
         from googleapiclient.discovery import build
         from google.oauth2.credentials import Credentials
 

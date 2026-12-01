@@ -1,0 +1,39 @@
+name: Meeting MoM R2 Gateway CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "cloudflare/**"
+      - "processor/scripts/pipeline/r2_store.py"
+      - "processor/tests/test_r2_store.py"
+      - "processor/requirements.txt"
+      - ".github/workflows/r2-worker-ci.yml"
+  push:
+    branches: [main]
+    paths:
+      - "cloudflare/**"
+      - "processor/scripts/pipeline/r2_store.py"
+      - "processor/tests/test_r2_store.py"
+      - "processor/requirements.txt"
+      - ".github/workflows/r2-worker-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  r2-gateway-and-storage-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r processor/requirements.txt
+      - run: python -m unittest processor.tests.test_r2_store -v
+      - run: node --experimental-default-type=module --test cloudflare/tests/worker.test.js
+      - run: node --input-type=module --check < cloudflare/worker.js

@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker from "../worker.js";
+
+test("health endpoint is public and reports R2 gateway", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/health"), {});
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {ok:true,service:"meeting-mom-r2-gateway",storage:"r2"});
+});
+
+test("admin link creation rejects requests without the admin secret", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/api/share-links", {
+    method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify({})
+  }), { DB: {} });
+  assert.equal(response.status, 401);
+});
+
+test("unknown routes do not expose storage objects", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/anything"), {});
+  assert.equal(response.status, 404);
+});
+
+test("session endpoints reject unauthenticated callers", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/api/session/me"), { DB: {} });
+  assert.equal(response.status, 401);
+});
+
+test("external meeting references cannot be created without an authenticated tenant", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/api/external-references", {
+    method:"POST", headers:{"content-type":"application/json"},
+    body:JSON.stringify({url:"https://drive.example/file/abc",title:"Prior meeting"})
+  }), { DB: {} });
+  assert.equal(response.status, 401);
+});
+
+test("export manifest cannot be enumerated without an authenticated tenant", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/api/export/meeting-123/manifest"), { DB: {} });
+  assert.equal(response.status, 401);
+});
+
+test("artifact download cannot be enumerated without an authenticated tenant", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/api/export-artifact/artifact-123"), { DB: {} });
+  assert.equal(response.status, 401);
+});
+
+test("meeting portal is served without exposing meeting data", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/app"), {});
+  assert.equal(response.status, 200);
+  assert.match(await response.text(), /Your meetings/);
+});
+
+test("processor artifact index rejects requests without its service token", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/internal/index-artifacts", {
+    method:"POST", headers:{"content-type":"application/json"},
+    body:JSON.stringify({meeting_id:"meeting-123",artifacts:[]})
+  }), { DB: {} });
+  assert.equal(response.status, 401);
+});
+
+test("authenticated mutations reject cross-origin requests before changing data", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/api/external-references", {
+    method:"POST", headers:{"content-type":"application/json","origin":"https://attacker.example"},
+    body:JSON.stringify({url:"https://drive.example/file/abc",title:"Prior meeting"})
+  }), { DB: {} });
+  assert.equal(response.status, 403);
+});
+
+test("free-tier writes fail closed when account usage snapshots are missing", async () => {
+  const env = { ADMIN_TOKEN:"test-admin", GUEST_UPLOAD_BASE_URL:"https://guest.example", DB:{ prepare(){ return { all:async()=>({results:[]}) }; } } };
+  const response = await worker.fetch(new Request("https://mom.example/api/share-links", {
+    method:"POST", headers:{"content-type":"application/json","authorization":"Bearer test-admin"},
+    body:JSON.stringify({title:"Test"})
+  }), env);
+  assert.equal(response.status,503);
+  const body=await response.json();
+  assert.equal(body.code,"FREE_TIER_MONITOR_UNAVAILABLE");
+  assert.match(body.error,/paused to prevent paid usage/i);
+});
+
+test("portal worker does not expose public guest upload routes", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/share/token"), { APP_MODE:"portal" });
+  assert.equal(response.status,404);
+});
+
+test("guest worker does not expose authenticated portal routes", async () => {
+  const response = await worker.fetch(new Request("https://mom.example/app"), { APP_MODE:"guest" });
+  assert.equal(response.status,404);
+});
