@@ -60,3 +60,12 @@ The recorder/calendar work is being developed on `feature/local-first-recorder-c
 3. Integration tests with a test Microsoft tenant/app registration before enabling Outlook OAuth. No real user calendar should be accessed during CI.
 4. Verify R2 quota guardrails before every upload-session creation and chunk write; avoid excessive D1 writes by batching chunk acknowledgements/manifests.
 5. Keep PR #9 and the deployed staging baseline unchanged. No production deployment, secret changes, PR merge, or storage-backend switch without explicit approval.
+
+
+### Confirmed meeting-editing and microphone preferences
+
+- All meeting metadata fields remain editable for the entire period the meeting workspace is open, including after the meeting starts and after calendar import. The user may change the meeting title, participants, department, agenda, venue, date/time, and other editable fields at any point. Changes must be visibly saved locally and synchronised to the server when online; show unsaved/syncing/saved status and resolve conflicts rather than silently overwriting.
+- Calendar data is an initial prefill only. Later calendar refreshes must not overwrite user edits without an explicit review/confirmation step. Preserve both imported values and user-edited values where useful for auditability.
+- Microphone access is a prominent, first-class recorder permission/setup option. Explain why it is needed and provide a clear “Allow microphone” action. A browser may remember the user's grant, but the app cannot silently grant or force a permission. Request access only after an explicit user gesture (the user presses Allow microphone or Start recording); never on page load, calendar sync, reminder, or automatic app opening. If already granted, do not repeatedly prompt. Recording still begins only when the user presses the separate “START RECORDING” button.
+- Provide a responsive, polished, modern AI-product interface across desktop and mobile: clear hierarchy, accessible contrast, large touch targets, responsive meeting-detail layout, persistent recording controls, visible local/online save status, and an uncluttered ready-to-record screen. Avoid decorative AI claims; any AI assistance must be labelled and grounded in actual available data.
+- The meeting title and all other meeting details remain editable while the meeting workspace is open, including during an active recording. Editing metadata must not stop, restart, or interrupt audio capture.
