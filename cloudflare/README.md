@@ -20,3 +20,43 @@ The shared-upload Worker and D1 schema are in this directory. Follow [the R2 mig
 - Import/restore is not yet implemented. Do not describe this portal as a complete backup/restore product until import validation and round-trip tests exist.
 - The account-wide D1 monitor requires the `CF_ACCOUNT_API_TOKEN` Worker secret with account-scoped D1 Read permission and the `CF_ACCOUNT_ID` variable. A scheduled monitor refreshes all account D1 database sizes and this bucket's R2 bytes every 6 hours. Missing/stale snapshots fail closed. The app reserves 700,000 Class A and 7,000,000 Class B operations monthly, a 9 GB R2 storage ceiling, a 90,000 daily app request ceiling, 4.5 million estimated D1 row reads/day and 90,000 estimated D1 row writes/day. D1 write estimates are conservatively retained in a reservation ledger rather than silently released. These app limits do not observe other Workers or other account traffic; do not claim they guarantee zero account-wide charges. Confirm Free plan and account-wide usage in the dashboard before activation.
 - Google Drive remains the production default. Do not change `STORAGE_BACKEND` or deploy this Worker until the release gates pass.
+
+
+## Local-first recorder and calendar preparation (isolated development branch)
+
+The recorder/calendar work is being developed on `feature/local-first-recorder-calendar`. It must not be deployed or merged until the isolated implementation and release checks are approved.
+
+### User experience requirements
+
+- On app open, greet the signed-in user by display name when available: “Hi there, [Name]! What meeting would you like to organise today?”
+- Offer manual meeting creation, calendar import, and continuation of a prior meeting.
+- Calendar-derived fields are suggestions, not silently trusted data. Show title, organiser, attendees, date/time/time zone, venue or meeting link, agenda/description, and available department/organisation information for user review. Do not infer missing departments.
+- Support Outlook/Microsoft 365 through Microsoft Graph with delegated, read-only calendar access. OAuth client registration, redirect URI, consent, and secure token storage are deployment prerequisites; do not embed client secrets in browser code.
+- Support .ics import as a portable fallback. A normal browser cannot enumerate arbitrary private phone calendars; direct native calendar access requires a supported installed app or OS integration.
+- Schedule reminders at T-5 minutes and T-1 minute. At T-1, navigate/focus the prepared meeting only where the platform permits; otherwise show a notification linking to the ready-to-record screen. Browser/OS policies may prevent forced foreground opening, so notification fallback is mandatory.
+- Recording is strictly user initiated. Request microphone access only after an explicit Start Recording click. Calendar events and reminders must never invoke the microphone or start recording.
+
+### Local-first recording requirements
+
+- One-time device setup asks for a recording folder where the File System Access API is supported. Store the directory handle in IndexedDB and re-check permission when needed. A folder control beside Save lets the user change the destination.
+- Persist short audio chunks locally as they are produced; maintain an IndexedDB recovery queue when folder access is unavailable. Request persistent storage where supported and show storage/quota warnings.
+- Upload chunks to private R2 independently in the background. Use authenticated upload sessions, fixed-size/indexed chunks, idempotent chunk IDs, checksums, resumable status, and final object verification. Network failure must not stop local recording.
+- Keep the local recording even after successful online upload. Show distinct states for recording, local save, online upload, interrupted upload, and verified online copy.
+- Optional location metadata must be separately permissioned and non-blocking; record coordinates, accuracy, and capture time only when granted. Never fabricate location.
+- Preserve Google Drive as the existing default/fallback until R2 recorder processing is proven and explicitly enabled.
+
+### Calendar/reminder privacy and reliability
+
+- Request only the calendar scopes needed for event read access; do not request write access unless a later feature explicitly needs it.
+- Keep calendar tokens server-side, encrypted at rest, and scoped to the signed-in user. Do not log tokens or full event bodies.
+- Store the event identifier, provider, time zone, event revision/updated timestamp, and only the meeting fields needed by the app. Let users disconnect and delete imported calendar data.
+- Reconcile changed/cancelled events before reminders. Use server-side scheduled reminders for reliable delivery when a user is offline; browser notifications and foreground opening are best-effort client enhancements. Do not claim guaranteed pop-up behaviour where OS/browser restrictions apply.
+- Deduplicate reminders by event ID, event revision, reminder offset, and user ID; handle time-zone and daylight-saving changes.
+
+### Release gates
+
+1. Unit tests for calendar parsing, time-zone handling, reminder deduplication, changed/cancelled events, chunk ordering, duplicate chunk retries, checksums, interrupted upload recovery, and local-storage exhaustion.
+2. Browser tests for explicit-only microphone activation, folder permission revocation, IndexedDB fallback, refresh/reopen recovery, and notification denial.
+3. Integration tests with a test Microsoft tenant/app registration before enabling Outlook OAuth. No real user calendar should be accessed during CI.
+4. Verify R2 quota guardrails before every upload-session creation and chunk write; avoid excessive D1 writes by batching chunk acknowledgements/manifests.
+5. Keep PR #9 and the deployed staging baseline unchanged. No production deployment, secret changes, PR merge, or storage-backend switch without explicit approval.
