@@ -10,7 +10,7 @@ The shared-upload Worker and D1 schema are in this directory. Follow [the R2 mig
 - On the guest Worker, configure secrets `PROCESSOR_TOKEN` and `GITHUB_TOKEN`. Configure matching GitHub Actions secret `MEETING_MOM_PROCESSOR_TOKEN` and repository variable `MEETING_MOM_GATEWAY=https://meeting-mom-v2-upload.kingramakrishna.workers.dev`.
 - Set portal Worker variable `GUEST_UPLOAD_BASE_URL` to the same guest Worker URL.
 - The portal supports tenant-scoped meeting listings, user-owned guest upload links, external link-only references, manifests and sequential individual artifact downloads.
-- Apply D1 migrations in order: base `schema.sql`, then `0002_data_portability.sql`, `0003_auth_sessions.sql`, `0004_artifact_index.sql`, `0005_free_tier_guard.sql`, and `0006_d1_reservations.sql`.
+- Apply D1 migrations in order: base `schema.sql`, then `0002_data_portability.sql`, `0003_auth_sessions.sql`, `0004_artifact_index.sql`, `0005_free_tier_guard.sql`, and `0006_d1_reservations.sql`, `0007_linked_access_identities.sql`, and `0008_persistent_meeting_calendar.sql`.
 - Completed R2 processor runs index all objects under their meeting prefix. The Worker reserves R2 Class A/B operations and enforces a daily application request ceiling. Processor-side R2 calls reserve against the same monthly counters. The index is tenant-owned through the original meeting record. Existing legacy Drive records are not automatically imported into this D1 index.
 
 ## Current implementation boundaries
