@@ -356,6 +356,14 @@ export default {
     const mime = String(body.mime_type||"").toLowerCase();
     const name = safeName(body.file_name);
     if (!(mime.startsWith("audio/") || /\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name))) return json({error:"Please select an audio recording."},415);
+    const tokenHash = await sha(token);
+    const prior = await env.DB.prepare("SELECT id, state, file_name, mime_type, size_bytes FROM upload_intents WHERE token_hash=?").bind(tokenHash).first();
+    if (prior) {
+      if (prior.state === "created" && prior.file_name === name && prior.mime_type === mime && Number(prior.size_bytes) === size) {
+        return json({ok:true,upload_id:prior.id,upload_url:"/api/upload/"+prior.id,reused:true});
+      }
+      return json({error:"This one-use upload link already has an upload attempt. Ask the organiser to create a fresh link before retrying.",code:"UPLOAD_INTENT_ALREADY_EXISTS"},409);
+    }
     const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:size,d1Bytes:8192,d1Reason:"meeting upload intent"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const id = crypto.randomUUID(), meetingId = new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z")+"_"+crypto.randomUUID().slice(0,8);
     const prefix = "meetings/"+meetingId+"/", key = prefix+"AUDIO/"+name;
