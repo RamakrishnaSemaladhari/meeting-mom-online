@@ -3,5 +3,6 @@
   "storage_backend": "r2",
   "processing_mode": "fresh",
   "audio_object": "meetings/20261202T160928Z_f8ca6156/AUDIO/Meeting_10min.wav",
-  "verified_bytes": 19200078
+  "verified_bytes": 19200078,
+  "recovery_revision": "ffprobe-installed-2026-12-03"
 }
