@@ -366,7 +366,7 @@ export default {
     return json({ok:true,upload_id:id,upload_url:"/api/upload/"+id});
    }
    if (request.method === "PUT" && path.startsWith("/api/upload/")) {
-    const id = path.slice(11), token = (request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash = await sha(token);
+    const id = path.slice("/api/upload/".length), token = (request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash = await sha(token);
     const row = await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     const valid = await validateShare(env,token);
     if (!row || row.state !== "created" || !valid) return json({error:"Upload authorization expired or invalid."},403);
