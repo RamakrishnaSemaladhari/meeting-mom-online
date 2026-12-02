@@ -10,7 +10,7 @@ The shared-upload Worker and D1 schema are in this directory. Follow [the R2 mig
 - On the guest Worker, configure secrets `PROCESSOR_TOKEN` and `GITHUB_TOKEN`. Configure matching GitHub Actions secret `MEETING_MOM_PROCESSOR_TOKEN` and repository variable `MEETING_MOM_GATEWAY=https://meeting-mom-v2-upload.kingramakrishna.workers.dev`.
 - Set portal Worker variable `GUEST_UPLOAD_BASE_URL` to the same guest Worker URL.
 - The portal supports tenant-scoped meeting listings, user-owned guest upload links, external link-only references, manifests and sequential individual artifact downloads.
-- Apply D1 migrations in order: base `schema.sql`, then `0002_data_portability.sql`, `0003_auth_sessions.sql`, `0004_artifact_index.sql`, `0005_free_tier_guard.sql`, and `0006_d1_reservations.sql`.
+- Apply D1 migrations in order: base `schema.sql`, then `0002_data_portability.sql`, `0003_auth_sessions.sql`, `0004_artifact_index.sql`, `0005_free_tier_guard.sql`, and `0006_d1_reservations.sql`, and `0008_persistent_meeting_calendar.sql`, then `0009_calendar_provider_connections.sql`.
 - Completed R2 processor runs index all objects under their meeting prefix. The Worker reserves R2 Class A/B operations and enforces a daily application request ceiling. Processor-side R2 calls reserve against the same monthly counters. The index is tenant-owned through the original meeting record. Existing legacy Drive records are not automatically imported into this D1 index.
 
 ## Current implementation boundaries
@@ -110,3 +110,32 @@ The recorder/calendar work is being developed on `feature/local-first-recorder-c
 - Meeting list entries show type, Official/Personal tag, current status and local recording download action when a local recording is available.
 - Output preference choices are UI preferences only. The recorder currently saves chunks in IndexedDB and can optionally write to a user-selected folder; it does not upload its chunks to R2 or a personal cloud drive. Online R2/Drive output links must not be shown as available until their respective upload and verification flows are implemented.
 - Additional login identities, provider account OAuth, real cross-device sync, server-side calendar sync, and a full processed-output analytics dashboard remain pending. No production deployment or merge is included.
+
+
+### Calendar-source accounts (clarification, 2 Dec 2026)
+
+- Meeting MoM has one application sign-in. Additional email addresses/accounts are calendar sources only; they do not create or link Meeting MoM login identities.
+- Calendar-source connections are intended to support Microsoft 365/Outlook, Google Calendar, personal calendars, and company/custom-domain calendars through supported provider authorisation or CalDAV where available. Each source retains its own provider identity and Work/Personal classification.
+- Calendar access is read-only by default and is used to show personal commitments, professional meetings, overlapping events and availability in one combined view. Calendar credentials are not application-login credentials.
+- .ics import remains a portable fallback. OAuth/CalDAV provider connections require provider-specific app registration, redirect configuration, consent and encrypted server-side token/credential storage before their Connect controls can be enabled.
+
+
+### Calendar provider OAuth foundation (2 Dec 2026)
+
+- The primary user journey is provider authorisation from a calendar email address; users do not create additional Meeting MoM logins and must never enter their email password into Meeting MoM.
+- Google Calendar and Microsoft 365/Outlook OAuth authorisation routes are implemented on the isolated PR branch. OAuth uses state validation, short-lived D1 state records, PKCE, provider-side account identification, read-only scopes, and AES-GCM encryption for access/refresh tokens before D1 persistence.
+- Apply `0009_calendar_provider_connections.sql` after migration 0008 before testing the connection routes.
+- Configure portal Worker variables `GOOGLE_CALENDAR_CLIENT_ID` and `MICROSOFT_CALENDAR_CLIENT_ID`; configure Worker secrets `GOOGLE_CALENDAR_CLIENT_SECRET`, `MICROSOFT_CALENDAR_CLIENT_SECRET`, and `CALENDAR_TOKEN_ENCRYPTION_KEY`. The encryption key must be 32 random bytes encoded as base64url. Generate one with `openssl rand -base64 32` and convert to base64url (replace + with -, / with _, remove trailing =); store it only as a Worker secret and retain a secure backup because losing it makes stored tokens undecryptable.
+- Register the exact callback URL `https://<portal-host>/api/calendar-connections/callback` in both provider applications. Google requires the Calendar API enabled and OAuth consent configured. Microsoft requires delegated `User.Read`, `Calendars.Read`, and `offline_access` consent.
+- The callback stores provider tokens encrypted and returns to the portal. The connection list and disconnect endpoints are owner-scoped. No credentials or tokens are exposed to browser storage.
+- This commit is the OAuth connection foundation only. Provider event listing, calendar selection, initial/incremental event sync, refresh-token rotation, push notifications, reconciliation, recurrence/time-zone/cancellation handling, CalDAV, and event-to-meeting matching are not yet implemented. Do not describe calendars as continuously synchronised until those gates pass.
+- Provider credentials are not configured by this code change; no real calendar was accessed. On 2 Dec 2026, migrations 0008 and 0009 were applied additively to the existing shared control D1 database, and the PR portal Worker was deployed to `meeting-mom-v2-staging`. The separate guest-upload Worker was not redeployed. The processor `status.py` change remains in this PR branch and will take effect in GitHub Actions only after merge to `main`.
+
+
+### Staging deployment record (2 Dec 2026)
+
+- Portal Worker: `meeting-mom-v2-staging`; deployed PR head `6959375124b1abf8f10599e8b2d62e13f32056ac` as Worker version `84746278-2372-4c96-91b8-7cf0042fe870`.
+- Existing shared D1 database: migrations 0008 and 0009 applied successfully. The schema additions are additive; no existing rows were updated.
+- Existing portal bindings and `CF_ACCOUNT_API_TOKEN` secret binding were preserved.
+- Google/Microsoft OAuth cannot complete until provider client IDs, client secrets and `CALENDAR_TOKEN_ENCRYPTION_KEY` are configured on the portal Worker. No credentials were supplied or changed.
+- The PR remains open. Processor workflow stage-history changes are not active in GitHub Actions until the PR is merged to `main`; no production deployment or merge was performed.
