@@ -46,7 +46,7 @@ class StatusReporter:
                 "meeting_id": meeting_id, "status": "QUEUED", "stage": "QUEUED",
                 "progress_percent": 0, "current_stage": "", "message": "", "started_at": now(),
                 "updated_at": now(), "completed_at": None,
-                "error_code": None, "error_message": None,
+                "error_code": None, "error_message": None, "history": [{"status": "QUEUED", "stage": "QUEUED", "progress_percent": 0, "message": "Queued for processing", "at": now()}],
                 "github_run_id": os.environ.get("GITHUB_RUN_ID", ""),
                 "github_run_url": (os.environ.get("GITHUB_SERVER_URL", "https://github.com") + "/" + os.environ.get("GITHUB_REPOSITORY", "") + "/actions/runs/" + os.environ.get("GITHUB_RUN_ID", "")) if os.environ.get("GITHUB_RUN_ID") else "",
             }
@@ -64,23 +64,32 @@ class StatusReporter:
             raise ValueError(f"Unknown status state: {state}")
         if progress is None:
             progress = PROGRESS.get(state, self.data.get("progress_percent", 0))
+        stamp = now()
         self.data.update({
             "status": state, "stage": state, "progress_percent": progress,
             "current_stage": self.stage or state, "message": sanitize(message),
-            "updated_at": now(),
+            "updated_at": stamp,
         })
+        history = self.data.setdefault("history", [])
+        if not history or history[-1].get("status") != state or history[-1].get("message") != sanitize(message):
+            history.append({"status": state, "stage": self.stage or state, "progress_percent": progress, "message": sanitize(message), "at": stamp})
+            self.data["history"] = history[-100:]
         if state == "COMPLETED":
             self.data["completed_at"] = now()
         self.data.update(extra)
         self._save()
 
     def fail(self, code, message):
+        stamp = now()
         self.data.update({
             "status": "FAILED", "stage": "FAILED", "current_stage": self.stage or "FAILED",
-            "message": "Processing failed", "updated_at": now(),
-            "completed_at": now(), "error_code": code,
+            "message": "Processing failed", "updated_at": stamp,
+            "completed_at": stamp, "error_code": code,
             "error_message": sanitize(message),
         })
+        history = self.data.setdefault("history", [])
+        history.append({"status": "FAILED", "stage": self.stage or "FAILED", "message": "Processing failed", "error_code": code, "at": stamp})
+        self.data["history"] = history[-100:]
         self._save()
 
     def _control_status(self):
