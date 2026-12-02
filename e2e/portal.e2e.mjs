@@ -31,6 +31,8 @@ async function openPortal(viewport = { width: 1280, height: 900 }) {
   await page.route(ORIGIN + "/**", r => {
     const u = new URL(r.request().url()), m = r.request().method();
     if (u.pathname === "/app") return r.fulfill({ status: 200, contentType: "text/html", body: HTML });
+    if (u.pathname === "/favicon.ico" || u.pathname === "/apple-touch-icon.png") return r.fulfill({ status: 204, body: "" });
+    if (!u.pathname.startsWith("/api/")) return r.fulfill({ status: 204, body: "" });
     calls.push(m + " " + u.pathname);
     if (u.pathname === "/api/session/me") return r.fulfill({ json: { user: { email: "t@example.com", display_name: "Tester" } } });
     if (u.pathname === "/api/meetings") return r.fulfill({ json: { meetings: [] } });
@@ -117,13 +119,15 @@ test("recorder: mic is NOT requested on load or when type is missing; Record -> 
   assert.deepEqual(page.errors, []);
 });
 
-test("settings: save name, add account, export, sign out", async () => {
+test("settings: profile, unsupported CalDAV guard, export and sign out", async () => {
   const page = await openPortal();
   await page.click('[data-tab="settings"]');
   await page.fill("#callingName", "Rama"); await page.click("#saveProfile");
   assert.match(await page.textContent("#welcome"), /Rama/);
-  await page.fill('#addAccount [name="email"]', "work@example.com"); await page.click("#addAccount button");
-  assert.match(await page.textContent("#accountRows"), /work@example.com/);
+  await page.selectOption('#addAccount [name="provider"]', "caldav");
+  await page.fill('#addAccount [name="email"]', "work@example.com");
+  await page.click("#addAccount button");
+  assert.match(await page.textContent("#accountStatus"), /CalDAV connection is not enabled yet/i);
   await page.click("#exportSettings"); await page.waitForFunction(() => document.getElementById("exportout").textContent.length > 0);
   assert.ok(calls.includes("GET /api/export-all/manifest"));
   await Promise.all([page.waitForNavigation().catch(() => {}), page.click("#logoutSettings")]);
@@ -150,9 +154,12 @@ test("mobile viewport: no horizontal overflow", async () => {
   }
 });
 
-// Documents the CURRENT truth so it cannot be mistaken for working: flip these when Entra OAuth ships.
-test("KNOWN GAP: Outlook / provider Connect buttons are still disabled (Entra OAuth not implemented)", async () => {
+test("calendar provider controls are present and enabled for OAuth connection", async () => {
   const page = await openPortal();
-  const disabled = await page.evaluate(() => ["connectWork", "connectGoogle", "connectPersonal"].map(i => document.getElementById(i).disabled));
-  assert.deepEqual(disabled, [true, true, true]);
+  await page.click('[data-tab="accounts"]');
+  const controls = await page.evaluate(() => ["connectGoogleProvider", "connectMicrosoftProvider"].map(i => {
+    const el = document.getElementById(i); return !!el && !el.disabled;
+  }));
+  assert.deepEqual(controls, [true, true]);
+  assert.deepEqual(page.errors, []);
 });
