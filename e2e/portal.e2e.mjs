@@ -20,7 +20,7 @@ test.before(async () => {
 });
 test.after(async () => { await browser?.close(); });
 
-async function openPortal(viewport = { width: 1280, height: 900 }) {
+async function openPortal(viewport = { width: 1280, height: 900 }, options = {}) {
   const ctx = await browser.newContext({ viewport, permissions: ["microphone"] });
   const page = await ctx.newPage();
   page.errors = [];
@@ -35,7 +35,8 @@ async function openPortal(viewport = { width: 1280, height: 900 }) {
     if (!u.pathname.startsWith("/api/")) return r.fulfill({ status: 204, body: "" });
     calls.push(m + " " + u.pathname);
     if (u.pathname === "/api/session/me") return r.fulfill({ json: { user: { email: "t@example.com", display_name: "Tester" } } });
-    if (u.pathname === "/api/meetings") return r.fulfill({ json: { meetings: [] } });
+    if (u.pathname === "/api/meetings") return r.fulfill({ json: { meetings: options.meetings || [] } });
+    if (u.pathname === "/api/export/meeting_demo/manifest") return r.fulfill({ json: options.manifest || { meeting: { title: "Demo meeting" }, artifacts: [] } });
     if (u.pathname === "/api/share-links") return r.fulfill({ json: { url: "/u/test-token" } });
     if (u.pathname === "/api/external-references") return r.fulfill({ json: { meeting_id: "ext_1" } });
     if (u.pathname === "/api/export-all/manifest") return r.fulfill({ json: { artifacts: [] } });
@@ -73,6 +74,37 @@ test("calendar navigation: previous / next / today / view switch change the rang
   await page.click("#prev"); assert.equal(await label(), start);
   await page.click("#next"); await page.click("#today"); assert.equal(await label(), start);
   const before = await label(); await page.selectOption("#view", "week"); assert.notEqual(await label(), before);
+  assert.deepEqual(page.errors, []);
+});
+
+
+test("managed meeting tracker shows live progress and downloadable files", async () => {
+  const page = await openPortal({ width: 1280, height: 900 }, {
+    meetings: [{
+      meeting_id: "meeting_demo", title: "Demo meeting", meeting_date: "2026-12-02",
+      storage_kind: "managed_r2", status: "TRANSCRIBING", stage: "TRANSCRIBING",
+      progress_percent: 45, message: "Transcribing audio", updated_at: "2026-12-02T12:00:00Z",
+      history: [{ status: "TRANSCRIBING", at: "2026-12-02T12:00:00Z", message: "Whisper running" }],
+      artifacts: [{ artifact_kind: "original_audio", display_name: "meeting.wav", byte_size: 1024 }]
+    }],
+    manifest: {
+      meeting: { title: "Demo meeting" },
+      artifacts: [{
+        artifact_id: "artifact_demo", artifact_kind: "meeting_minutes",
+        display_name: "FINAL_MOM.docx", mime_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        byte_size: 2048, storage_kind: "managed_r2", download_url: "/api/export-artifact/artifact_demo"
+      }]
+    }
+  });
+  await page.click('[data-tab="meetings"]');
+  await page.waitForSelector('#meetingList button');
+  await page.getByRole("button", { name: /TRACK PROCESSING & VIEW FILES/i }).click();
+  await page.waitForSelector("#meetingDetails .managed-download");
+  const details = await page.textContent("#meetingDetails");
+  assert.match(details, /TRANSCRIBING/);
+  assert.match(details, /FINAL_MOM\.docx/);
+  assert.match(details, /Whisper running/);
+  assert.equal(await page.getAttribute("#meetingDetails .managed-download", "href"), "/api/export-artifact/artifact_demo");
   assert.deepEqual(page.errors, []);
 });
 
