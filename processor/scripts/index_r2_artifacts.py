@@ -21,12 +21,6 @@ def main():
     while True:
         args = {"Bucket": os.environ["R2_BUCKET"], "Prefix": prefix}
         if token: args["ContinuationToken"] = token
-        reserve = json.dumps({"class_a": 1, "class_b": 0}).encode()
-        request = urllib.request.Request(os.environ["MEETING_MOM_GATEWAY"].rstrip("/") + "/internal/quota-reserve", data=reserve,
-            headers={"content-type": "application/json", "authorization": "Bearer " + os.environ["MEETING_MOM_PROCESSOR_TOKEN"]}, method="POST")
-        with urllib.request.urlopen(request, timeout=30) as response:
-            if not json.loads(response.read().decode()).get("ok"):
-                raise SystemExit("Free-tier R2 operation limit reached; artifact indexing stopped.")
         page = s3.list_objects_v2(**args)
         for obj in page.get("Contents", []):
             key = obj["Key"]
