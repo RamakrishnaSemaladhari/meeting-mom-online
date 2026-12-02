@@ -46,36 +46,6 @@ class R2Store:
     def _name(key):
         return key.rstrip("/").split("/")[-1]
 
-    def _reserve(self, class_a=0, class_b=0):
-        import json
-        import urllib.request
-        gateway = os.environ.get("MEETING_MOM_GATEWAY", "").rstrip("/")
-        token = os.environ.get("MEETING_MOM_PROCESSOR_TOKEN", "")
-        if not gateway or not token:
-            raise MomError("MOM-002", "Free-tier quota monitor credentials are missing; R2 processing is paused.")
-        payload = json.dumps({"class_a": class_a, "class_b": class_b}).encode("utf-8")
-        req = urllib.request.Request(gateway + "/internal/quota-reserve", data=payload,
-            headers={"content-type": "application/json", "authorization": "Bearer " + token}, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=30) as response:
-                result = json.loads(response.read().decode("utf-8"))
-            if not result.get("ok"):
-                raise MomError("MOM-002", result.get("error", "Free-tier quota limit reached; processing paused."))
-        except MomError:
-            raise
-        except urllib.error.HTTPError as exc:
-            # Preserve the gateway's response body (without credentials) so 401/403/429/503
-            # failures can be diagnosed from the Actions log instead of being collapsed to
-            # the generic urllib "HTTP Error" message.
-            try:
-                detail = exc.read(512).decode("utf-8", errors="replace").replace("\\r", " ").replace("\\n", " ")[:400]
-            except Exception:
-                detail = ""
-            suffix = f": {detail}" if detail else f": {exc.reason}"
-            raise MomError("MOM-002", f"Free-tier quota monitor returned HTTP {exc.code}{suffix}")
-        except Exception as exc:
-            raise MomError("MOM-002", f"Free-tier quota monitor unavailable; R2 processing paused: {exc}")
-
     def identity(self):
         return {"storage": "cloudflare_r2", "bucket": self.bucket}
 
@@ -87,7 +57,6 @@ class R2Store:
                 args = {"Bucket": self.bucket, "Prefix": prefix, "Delimiter": "/"}
                 if token:
                     args["ContinuationToken"] = token
-                self._reserve(class_a=1)
                 response = self.s3.list_objects_v2(**args)
                 if folders is not False:
                     for item in response.get("CommonPrefixes", []):
@@ -120,7 +89,6 @@ class R2Store:
     def ensure_folder(self, parent_id, name):
         prefix = self._prefix(parent_id) + name.strip("/") + "/"
         try:
-            self._reserve(class_a=1)
             self.s3.put_object(Bucket=self.bucket, Key=prefix, Body=b"")
             return prefix
         except Exception as exc:
@@ -129,7 +97,6 @@ class R2Store:
     def get_meta(self, file_id):
         key = str(file_id)
         try:
-            self._reserve(class_b=1)
             response = self.s3.head_object(Bucket=self.bucket, Key=key)
             return {"id": key, "name": self._name(key), "mimeType": response.get("ContentType", "application/octet-stream"),
                     "size": response.get("ContentLength", 0), "createdTime": response.get("LastModified").isoformat() if response.get("LastModified") else "",
@@ -141,14 +108,12 @@ class R2Store:
     def download(self, file_id, destination):
         try:
             Path(destination).parent.mkdir(parents=True, exist_ok=True)
-            self._reserve(class_b=1)
             self.s3.download_file(self.bucket, str(file_id), str(destination))
         except Exception as exc:
             raise MomError("MOM-002", f"R2 download failed: {exc}")
 
     def read_bytes(self, file_id):
         try:
-            self._reserve(class_b=1)
             return self.s3.get_object(Bucket=self.bucket, Key=str(file_id))["Body"].read()
         except Exception as exc:
             raise MomError("MOM-002", f"R2 read failed: {exc}")
@@ -163,7 +128,6 @@ class R2Store:
     def _upsert(self, parent_id, name, body, mime):
         key = self._prefix(parent_id) + name
         try:
-            self._reserve(class_a=1)
             self.s3.put_object(Bucket=self.bucket, Key=key, Body=body, ContentType=mime)
             return {"id": key, "name": name, "webViewLink": ""}
         except Exception as exc:
@@ -175,7 +139,6 @@ class R2Store:
     def upsert_file(self, parent_id, name, path, mime):
         key = self._prefix(parent_id) + name
         try:
-            self._reserve(class_a=16)
             self.s3.upload_file(str(Path(path)), self.bucket, key, ExtraArgs={"ContentType": mime})
             return {"id": key, "name": name, "webViewLink": ""}
         except Exception as exc:
