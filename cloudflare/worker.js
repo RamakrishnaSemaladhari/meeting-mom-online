@@ -322,7 +322,7 @@ export default {
       if(!key.startsWith(meeting.storage_prefix||("meetings/"+meetingId+"/")) || key.includes("..") || key.startsWith("/")) return json({error:"Artifact key is outside the meeting prefix."},400);
       const name=String(a.display_name||key.split("/").pop()).slice(0,180), mime=String(a.mime_type||"application/octet-stream").slice(0,120);
       const kind=name.toLowerCase().includes("transcript")?"transcript":name.toLowerCase().includes("translation")?"translation":name.toLowerCase().includes("evidence")?"ai_evidence":name.toLowerCase().includes("summary")?"summary":name.toLowerCase().includes("mom")||name.toLowerCase().endsWith(".docx")?"meeting_minutes":name.toLowerCase().includes("status")?"processing_status":name.toLowerCase().includes("metadata")?"meeting_metadata":name.toLowerCase().includes("audio")||/\\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name)?"original_audio":"processor_output";
-      await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,object_key,created_at) VALUES (?,?,?,?,?,?,?,'managed_r2',?,?) ON CONFLICT(object_key) DO UPDATE SET artifact_kind=excluded.artifact_kind,display_name=excluded.display_name,mime_type=excluded.mime_type,byte_size=excluded.byte_size WHERE meeting_artifacts.meeting_id=excluded.meeting_id AND meeting_artifacts.owner_user_id=excluded.owner_user_id")
+      await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,object_key,created_at) VALUES (?,?,?,?,?,?,?,'managed_r2',?,?) ON CONFLICT(object_key) WHERE object_key IS NOT NULL DO UPDATE SET artifact_kind=excluded.artifact_kind,display_name=excluded.display_name,mime_type=excluded.mime_type,byte_size=excluded.byte_size WHERE meeting_artifacts.meeting_id=excluded.meeting_id AND meeting_artifacts.owner_user_id=excluded.owner_user_id")
        .bind(crypto.randomUUID(),meetingId,meeting.owner_user_id,kind,name,mime,Number(a.byte_size)||0,key,Date.now()).run();
       indexed++;
     }
@@ -388,8 +388,9 @@ export default {
    if (request.method === "POST" && path.startsWith("/api/complete/")) {
     const id=path.slice(14), token=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash=await sha(token);
     const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
-    const valid=await validateShare(env,token);
-    if(!row || row.state!=="uploaded" || !valid) return json({error:"Upload is incomplete or the link is no longer valid."},403);
+    if(!row) return json({error:"Upload intent not found for this authorization."},403);
+    const valid = row.state === "queued" ? true : await validateShare(env,token);
+    if(row.state!=="uploaded" && row.state!=="queued" || !valid) return json({error:"Upload is incomplete or the link is no longer valid."},403);
     const q=await freeTierGate(env,{workerRequest:true,classA:2,classB:1,d1Bytes:8192,d1Reason:"meeting completion"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const obj=await env.BUCKET.head(row.object_key);
     if(!obj || obj.size!==row.size_bytes) return json({error:"Stored audio verification failed."},409);
@@ -404,7 +405,7 @@ export default {
       const meta=JSON.parse(row.metadata_json||"{}"), now=Date.now();
       await env.DB.prepare("INSERT INTO meeting_records (meeting_id,owner_user_id,title,meeting_date,created_at,storage_kind,storage_prefix) VALUES (?,?,?,?,?,'managed_r2',?) ON CONFLICT(meeting_id) DO UPDATE SET title=excluded.title,meeting_date=excluded.meeting_date").bind(row.meeting_id,row.owner_user_id,cleanTitle(meta.title),String(meta.date||"").slice(0,10),now,row.prefix).run();
       const entries=[["original_audio",row.file_name,row.mime_type,row.size_bytes,row.object_key],["meeting_metadata","meeting_metadata.json","application/json",row.metadata_json.length,metadataKey],["processing_status","PROCESSING_STATUS.json","application/json",null,statusKey]];
-      for(const [kind,name,mimeType,sizeBytes,key] of entries){await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,object_key,created_at) VALUES (?,?,?,?,?,?,?,'managed_r2',?,?) ON CONFLICT(object_key) DO UPDATE SET byte_size=excluded.byte_size WHERE meeting_artifacts.meeting_id=excluded.meeting_id AND meeting_artifacts.owner_user_id=excluded.owner_user_id").bind(crypto.randomUUID(),row.meeting_id,row.owner_user_id,kind,name,mimeType,sizeBytes,key,now).run();}
+      for(const [kind,name,mimeType,sizeBytes,key] of entries){await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,object_key,created_at) VALUES (?,?,?,?,?,?,?,'managed_r2',?,?) ON CONFLICT(object_key) WHERE object_key IS NOT NULL DO UPDATE SET byte_size=excluded.byte_size WHERE meeting_artifacts.meeting_id=excluded.meeting_id AND meeting_artifacts.owner_user_id=excluded.owner_user_id").bind(crypto.randomUUID(),row.meeting_id,row.owner_user_id,kind,name,mimeType,sizeBytes,key,now).run();}
     }
     await dispatch(env,payload);
     return json({ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id});
