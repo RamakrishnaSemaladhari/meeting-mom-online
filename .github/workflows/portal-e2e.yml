@@ -1,0 +1,34 @@
+name: Portal browser tests
+
+on:
+  pull_request:
+    paths:
+      - "cloudflare/**"
+      - "e2e/**"
+      - ".github/workflows/portal-e2e.yml"
+  push:
+    branches: [main]
+    paths:
+      - "cloudflare/**"
+      - "e2e/**"
+
+permissions:
+  contents: read
+
+jobs:
+  portal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Worker unit tests (includes inline-script compile guard)
+        run: node --test cloudflare/tests/*.test.js
+      - name: Install Playwright + Chromium
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+      - name: Real-browser click tests (API mocked, no secrets, no real data)
+        run: node --test e2e/portal.e2e.mjs
