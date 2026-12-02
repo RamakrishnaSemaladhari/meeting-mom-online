@@ -66,12 +66,12 @@ jobs:
           python - <<'PY'
           import os
           from processor.scripts.pipeline.r2_store import R2Store
-          store = R2Store()
-          obj = store.head(os.environ["AUDIO_FILE_ID"])
-          if not obj:
-              raise SystemExit("Original R2 audio object is missing")
-          print("Verified original audio object:", os.environ["AUDIO_FILE_ID"])
-          print("Object bytes:", obj.get("ContentLength", obj.get("size", "available")))
+          store = R2Store.from_env()
+          obj = store.get_meta(os.environ["AUDIO_FILE_ID"])
+          if int(obj.get("size", 0)) != 19200078:
+              raise SystemExit("Original R2 audio object missing or size mismatch")
+          print("Verified original R2 audio object:", obj["id"])
+          print("Verified object bytes:", obj["size"])
           PY
       - name: Whisper runtime
         uses: ./.github/actions/whisper-runtime
