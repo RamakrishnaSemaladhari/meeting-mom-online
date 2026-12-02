@@ -180,7 +180,7 @@ $('exportSettings').onclick=()=>$('export').click();$('logoutSettings').onclick=
 $('welcomeRecord').onclick=()=>{document.querySelector('[data-tab="recorder"]').click();if(!$('recordingMeeting').value){const ev={id:'manual_'+crypto.randomUUID(),title:'New meeting',start:new Date().toISOString(),end:new Date(Date.now()+3600000).toISOString(),source:'Manual',meetingType:'General Discussion',classification:'official',edited:true,status:'planned'};events.push(ev);save();render();$('recordingMeeting').value=ev.id;$('recordingTitle').value=ev.title}};
 $('recordingMeeting').onchange=()=>{const ev=events.find(x=>x.id===$('recordingMeeting').value);if(ev){$('recordingTitle').value=ev.title;$('recordingHint').textContent='Recording for '+ev.title+' · '+(ev.meetingType||'General Discussion')+' · '+(ev.classification||'official')}};
 $('startRecording').addEventListener('click',()=>{const ev=events.find(x=>x.id===$('recordingMeeting').value);if(ev){ev.status='recording';ev.title=$('recordingTitle').value||ev.title;save();refreshDashboard()}});
-renderAccounts();refreshDashboard();
+renderAccounts();refreshDashboard();loadCalendarEvents();
 api('/api/meetings').then(d=>{serverMeetings=d.meetings||[];serverManagedCount=serverMeetings.length;renderMeetingList();refreshDashboard()}).catch(()=>{});
 render();`;
  return html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Meeting MoM Calendar</title><style>
