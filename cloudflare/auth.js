@@ -42,34 +42,23 @@ export async function verifyAccessAssertion(request, env) {
 
 export async function createApplicationSession(env, identity) {
   const now = Date.now();
-  const subjectHash = await hash(identity.subject);
-  const userHash = await hash("access-sub:" + identity.subject);
-  let user = await env.DB.prepare(
-    "SELECT u.user_id,u.disabled FROM app_user_identities i JOIN app_users u ON u.user_id=i.user_id WHERE i.identity_hash=?"
-  ).bind(subjectHash).first();
+  const userId = await hash("access-sub:" + identity.subject);
+  const session = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+  const sessionHash = await hash(session);
+  const insert = await env.DB.prepare(
+    "INSERT INTO app_users (user_id, access_subject_hash, email, display_name, created_at, last_login_at) " +
+    "SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM app_users WHERE access_subject_hash=?) " +
+    "OR (SELECT COUNT(*) FROM app_users WHERE disabled=0) < 50 " +
+    "ON CONFLICT(access_subject_hash) DO UPDATE SET email=excluded.email, display_name=excluded.display_name, last_login_at=excluded.last_login_at"
+  ).bind(userId, await hash(identity.subject), identity.email, identity.name, now, now, await hash(identity.subject)).run();
+  const user = await env.DB.prepare("SELECT user_id, disabled FROM app_users WHERE access_subject_hash=?")
+    .bind(await hash(identity.subject)).first();
   if (!user) {
-    const insert = await env.DB.prepare(
-      "INSERT INTO app_users (user_id, access_subject_hash, email, display_name, created_at, last_login_at) " +
-      "SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM app_users WHERE disabled=0) < 50 " +
-      "ON CONFLICT(access_subject_hash) DO UPDATE SET email=excluded.email, display_name=excluded.display_name, last_login_at=excluded.last_login_at"
-    ).bind(userHash, subjectHash, identity.email, identity.name, now, now).run();
-    user = await env.DB.prepare("SELECT user_id,disabled FROM app_users WHERE access_subject_hash=?").bind(subjectHash).first();
-    if (!user) {
-      const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM app_users WHERE disabled=0").first();
-      if (Number(count?.n || 0) >= 50) throw new Error("REGISTRATION_CAPACITY");
-      throw new Error("Could not create the user account.");
-    }
-    await env.DB.prepare("INSERT OR IGNORE INTO app_user_identities(identity_hash,user_id,email,display_name,created_at,last_seen_at,is_primary) VALUES(?,?,?,?,?,?,1)")
-      .bind(subjectHash,user.user_id,identity.email,identity.name,now,now).run();
-  } else {
-    await env.DB.prepare("UPDATE app_users SET email=?,display_name=?,last_login_at=? WHERE user_id=?")
-      .bind(identity.email,identity.name,now,user.user_id).run();
-    await env.DB.prepare("UPDATE app_user_identities SET email=?,display_name=?,last_seen_at=? WHERE identity_hash=?")
-      .bind(identity.email,identity.name,now,subjectHash).run();
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM app_users WHERE disabled=0").first();
+    if (Number(count?.n || 0) >= 50) throw new Error("REGISTRATION_CAPACITY");
+    throw new Error("Could not create the user account.");
   }
   if (user.disabled) throw new Error("This account is disabled.");
-  const session = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\\+/g,"-").replace(/\\//g,"_").replace(/=+$/,"");
-  const sessionHash = await hash(session);
   await env.DB.prepare(
     "INSERT INTO app_sessions (user_id, session_hash, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?) " +
     "ON CONFLICT(user_id) DO UPDATE SET session_hash=excluded.session_hash, created_at=excluded.created_at, last_seen_at=excluded.last_seen_at, expires_at=excluded.expires_at"
