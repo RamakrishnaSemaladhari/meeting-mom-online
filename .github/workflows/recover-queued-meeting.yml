@@ -54,6 +54,11 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: processor/requirements.txt
+      - name: Install FFmpeg and verify ffprobe
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          ffprobe -version | head -n 1
       - run: pip install -r processor/requirements.txt
       - name: Validate original R2 recording
         run: |
