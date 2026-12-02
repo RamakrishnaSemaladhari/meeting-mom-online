@@ -247,8 +247,19 @@ export default {
    }
    if (request.method === "GET" && path === "/api/meetings") {
     let user; try { user=await requireApplicationUser(request,env); } catch { return json({error:"Authentication required."},401); }
-    const rows=await env.DB.prepare("SELECT meeting_id,title,meeting_date,created_at,storage_kind FROM meeting_records WHERE owner_user_id=? AND deleted_at IS NULL ORDER BY meeting_date DESC,created_at DESC").bind(user.user_id).all();
-    return json({ok:true,meetings:rows.results||[]});
+    const rows=await env.DB.prepare("SELECT meeting_id,title,meeting_date,created_at,storage_kind,storage_prefix FROM meeting_records WHERE owner_user_id=? AND deleted_at IS NULL ORDER BY meeting_date DESC,created_at DESC").bind(user.user_id).all();
+    const meetings=[];
+    for(const row of rows.results||[]){
+      let processor=null;
+      if(row.storage_kind==="managed_r2" && row.storage_prefix){
+        const obj=await env.BUCKET.get(row.storage_prefix+"PROCESSING_STATUS.json");
+        if(obj){try{processor=await obj.json();}catch(_){}}
+      }
+      const artifacts=await env.DB.prepare("SELECT artifact_kind,display_name,mime_type,byte_size,created_at FROM meeting_artifacts WHERE meeting_id=? AND owner_user_id=? ORDER BY created_at").bind(row.meeting_id,user.user_id).all();
+      const status=processor?.status|| (row.storage_kind==="external_reference"?"REFERENCE_ONLY":"REGISTERED");
+      meetings.push({...row,storage_prefix:undefined,status,stage:processor?.stage||status,progress_percent:processor?.progress_percent??null,message:processor?.message||"",updated_at:processor?.updated_at||null,completed_at:processor?.completed_at||null,error_code:processor?.error_code||null,error_message:processor?.error_message||null,history:Array.isArray(processor?.history)?processor.history:[],artifacts:artifacts.results||[]});
+    }
+    return json({ok:true,meetings});
    }
    if (request.method === "GET" && path === "/api/export-all/manifest") {
     let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
