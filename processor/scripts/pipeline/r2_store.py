@@ -63,6 +63,16 @@ class R2Store:
                 raise MomError("MOM-002", result.get("error", "Free-tier quota limit reached; processing paused."))
         except MomError:
             raise
+        except urllib.error.HTTPError as exc:
+            # Preserve the gateway's response body (without credentials) so 401/403/429/503
+            # failures can be diagnosed from the Actions log instead of being collapsed to
+            # the generic urllib "HTTP Error" message.
+            try:
+                detail = exc.read(512).decode("utf-8", errors="replace").replace("\\r", " ").replace("\\n", " ")[:400]
+            except Exception:
+                detail = ""
+            suffix = f": {detail}" if detail else f": {exc.reason}"
+            raise MomError("MOM-002", f"Free-tier quota monitor returned HTTP {exc.code}{suffix}")
         except Exception as exc:
             raise MomError("MOM-002", f"Free-tier quota monitor unavailable; R2 processing paused: {exc}")
 
