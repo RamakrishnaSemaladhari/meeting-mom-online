@@ -129,4 +129,13 @@ The recorder/calendar work is being developed on `feature/local-first-recorder-c
 - Register the exact callback URL `https://<portal-host>/api/calendar-connections/callback` in both provider applications. Google requires the Calendar API enabled and OAuth consent configured. Microsoft requires delegated `User.Read`, `Calendars.Read`, and `offline_access` consent.
 - The callback stores provider tokens encrypted and returns to the portal. The connection list and disconnect endpoints are owner-scoped. No credentials or tokens are exposed to browser storage.
 - This commit is the OAuth connection foundation only. Provider event listing, calendar selection, initial/incremental event sync, refresh-token rotation, push notifications, reconciliation, recurrence/time-zone/cancellation handling, CalDAV, and event-to-meeting matching are not yet implemented. Do not describe calendars as continuously synchronised until those gates pass.
-- Provider credentials are not configured by this code change; no real calendar was accessed, no D1 migration was applied, and no Worker was deployed.
+- Provider credentials are not configured by this code change; no real calendar was accessed. On 2 Dec 2026, migrations 0008 and 0009 were applied additively to the existing shared control D1 database, and the PR portal Worker was deployed to `meeting-mom-v2-staging`. The separate guest-upload Worker was not redeployed. The processor `status.py` change remains in this PR branch and will take effect in GitHub Actions only after merge to `main`.
+
+
+### Staging deployment record (2 Dec 2026)
+
+- Portal Worker: `meeting-mom-v2-staging`; deployed PR head `6959375124b1abf8f10599e8b2d62e13f32056ac` as Worker version `84746278-2372-4c96-91b8-7cf0042fe870`.
+- Existing shared D1 database: migrations 0008 and 0009 applied successfully. The schema additions are additive; no existing rows were updated.
+- Existing portal bindings and `CF_ACCOUNT_API_TOKEN` secret binding were preserved.
+- Google/Microsoft OAuth cannot complete until provider client IDs, client secrets and `CALENDAR_TOKEN_ENCRYPTION_KEY` are configured on the portal Worker. No credentials were supplied or changed.
+- The PR remains open. Processor workflow stage-history changes are not active in GitHub Actions until the PR is merged to `main`; no production deployment or merge was performed.
