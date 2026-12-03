@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import process_meeting as pm  # noqa: E402
 from pipeline.errors import ERROR_NAMES, MomError  # noqa: E402
+from pipeline import parallel_batch as pbatch  # noqa: E402
 from pipeline.speech_quality import (  # noqa: E402
     assess_audio, assess_transcript, audio_report_from_ffmpeg)
 from test_pipeline import TRANSCRIPT, FakeStore, fake_llm  # noqa: E402
@@ -298,6 +299,69 @@ class WhisperCommand(unittest.TestCase):
             finally:
                 pm.WHISPER, pm.WHISPER_MODEL, pm.VAD_MODEL = saved
                 os.chdir(cwd)
+
+
+class ParallelWhisperEncoding(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cwd = os.getcwd()
+        os.chdir(self.tmp.name)
+        for name in ("whisper-cli", "primary.bin", "fallback.bin", "vad.bin"):
+            Path(name).write_bytes(b"x")
+        self.saved = (pbatch.WHISPER, pbatch.WHISPER_MODEL, pbatch.FALLBACK_MODEL,
+                      pbatch.VAD_MODEL, pbatch.run_cmd, pbatch.whisper_json,
+                      pbatch.batch_audio_health, pbatch.WORK)
+        pbatch.WHISPER = Path("whisper-cli")
+        pbatch.WHISPER_MODEL = Path("primary.bin")
+        pbatch.FALLBACK_MODEL = Path("fallback.bin")
+        pbatch.VAD_MODEL = Path("vad.bin")
+        pbatch.WORK = Path(".")
+        
+    def tearDown(self):
+        (pbatch.WHISPER, pbatch.WHISPER_MODEL, pbatch.FALLBACK_MODEL,
+         pbatch.VAD_MODEL, pbatch.run_cmd, pbatch.whisper_json,
+         pbatch.batch_audio_health, pbatch.WORK) = self.saved
+        os.chdir(self.cwd)
+        self.tmp.cleanup()
+
+    def test_invalid_utf8_inside_whisper_json_is_recovered_for_quality_gate(self):
+        raw = b'{"result":{"language":"te"},"transcription":[{"offsets":{"from":0,"to":1000},"text":"hello \\xff"}]}'
+
+        def fake_run(cmd, code):
+            Path(cmd[cmd.index("-of") + 1] + ".json").write_bytes(raw)
+
+        pbatch.run_cmd = fake_run
+        data = pbatch.whisper_json(Path("audio.wav"), Path("whisper_out"), "auto")
+        self.assertEqual(data["_encoding_replacements"], 1)
+        self.assertIn("\\ufffd", data["transcription"][0]["text"])
+
+    def test_invalid_utf8_primary_forces_clean_fallback_model(self):
+        def whisper_data(segments, replacements=0):
+            return {
+                "result": {"language": "te"},
+                "transcription": [
+                    {"offsets": {"from": int(s["start"] * 1000), "to": int(s["end"] * 1000)},
+                     "text": s["text"]} for s in segments
+                ],
+                "_encoding_replacements": replacements
+            }
+
+        good = whisper_data(healthy_segments())
+        bad = whisper_data(healthy_segments(), replacements=1)
+        calls = []
+        pbatch.batch_audio_health = lambda wav: ({}, [], [])
+
+        def fake_whisper(wav, base, language, model=None):
+            calls.append(Path(model).name)
+            return bad if Path(model).name == "primary.bin" else good
+
+        pbatch.whisper_json = fake_whisper
+        data, segments, quality = pbatch.transcribe_batch(Path("audio.wav"), 1, "auto")
+        self.assertEqual(calls, ["primary.bin", "fallback.bin"])
+        self.assertEqual([x["passed"] for x in quality["attempts"]], [False, True])
+        self.assertEqual(quality["model_used"], "fallback.bin")
+        self.assertTrue(segments)
+        self.assertEqual(data["_encoding_replacements"], 0)
 
 
 if __name__ == "__main__":
