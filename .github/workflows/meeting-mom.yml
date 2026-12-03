@@ -152,6 +152,14 @@ jobs:
           cache: pip
           cache-dependency-path: processor/requirements.txt
       - run: pip install -r processor/requirements.txt
+      - name: Install FFmpeg and verify ffprobe
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ffmpeg
+          command -v ffmpeg
+          ffmpeg -version
+          command -v ffprobe
+          ffprobe -version
       - name: Whisper runtime
         uses: ./.github/actions/whisper-runtime
       - name: Restore AI model cache
