@@ -122,9 +122,23 @@ def whisper_json(wav, base, language, model=None):
     if not out.exists():
         raise MomError("MOM-005", f"Whisper produced no output for {base}.")
     try:
-        return json.loads(out.read_text(encoding="utf-8"))
+        raw = out.read_bytes()
+        try:
+            decoded = raw.decode("utf-8")
+            encoding_replacements = 0
+        except UnicodeDecodeError:
+            # whisper.cpp can emit invalid UTF-8 bytes inside decoded speech text.
+            # Preserve the JSON structure with replacement markers so the transcript
+            # quality gate can reject this attempt and invoke the stronger fallback
+            # model instead of aborting the entire meeting at JSON loading.
+            decoded = raw.decode("utf-8", errors="replace")
+            encoding_replacements = decoded.count("\\ufffd")
+            log(f"WARNING: Whisper output contained {encoding_replacements} invalid UTF-8 sequence(s); quality gate will require a clean fallback.")
+        data = json.loads(decoded)
+        data["_encoding_replacements"] = encoding_replacements
+        return data
     except Exception as exc:
-        raise MomError("MOM-005", f"Whisper JSON is malformed: {exc}")
+        raise MomError("MOM-005", f"Whisper JSON could not be recovered after UTF-8 decoding: {exc}")
 
 
 def batch_audio_health(wav):
@@ -156,8 +170,13 @@ def transcribe_batch(wav, index, hint):
         data = whisper_json(wav, WORK / f"transcript_{index:03d}_{label}", hint, model=model)
         segments = ai_mod.segments_from_whisper(data)
         verdict = assess_transcript(segments, None)
+        encoding_replacements = int(data.get("_encoding_replacements", 0) or 0)
+        if encoding_replacements:
+            verdict["passed"] = False
+            verdict["problems"].insert(0, f"Whisper output contained {encoding_replacements} invalid UTF-8 sequence(s)")
         attempts.append({"label": label, "model": model.name, "passed": verdict["passed"],
-                         "problems": verdict["problems"], "metrics": verdict["metrics"]})
+                         "problems": verdict["problems"], "metrics": verdict["metrics"],
+                         "invalid_utf8_replacements": encoding_replacements})
         if verdict["passed"]:
             return data, segments, {"status": "ok", "passed": True, "model_used": model.name,
                                     "attempts": attempts, "audio": report, "warnings": warnings}
