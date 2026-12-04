@@ -132,7 +132,7 @@ def whisper_json(wav, base, language, model=None):
             # quality gate can reject this attempt and invoke the stronger fallback
             # model instead of aborting the entire meeting at JSON loading.
             decoded = raw.decode("utf-8", errors="replace")
-            encoding_replacements = decoded.count("\\ufffd")
+            encoding_replacements = decoded.count("\ufffd")
             log(f"WARNING: Whisper output contained {encoding_replacements} invalid UTF-8 sequence(s); quality gate will require a clean fallback.")
         data = json.loads(decoded)
         data["_encoding_replacements"] = encoding_replacements
