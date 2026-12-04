@@ -77,13 +77,18 @@ jobs:
       - name: Resolve and validate meeting request
         id: request
         shell: bash
+        env:
+          DISPATCH_MEETING_ID: ${{ inputs.meeting_id }}
+          DISPATCH_AUDIO_OBJECT: ${{ inputs.audio_object }}
+          DISPATCH_VERIFIED_BYTES: ${{ inputs.verified_bytes }}
+          DISPATCH_PROCESSING_MODE: ${{ inputs.processing_mode }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            meeting_id="${{ inputs.meeting_id }}"
-            audio_object="${{ inputs.audio_object }}"
-            verified_bytes="${{ inputs.verified_bytes }}"
-            processing_mode="${{ inputs.processing_mode }}"
+            meeting_id="$DISPATCH_MEETING_ID"
+            audio_object="$DISPATCH_AUDIO_OBJECT"
+            verified_bytes="$DISPATCH_VERIFIED_BYTES"
+            processing_mode="$DISPATCH_PROCESSING_MODE"
           else
             mapfile -t queue_files < <(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" | grep -E '^\.github/retry-queue/[^/]+\.json$' || true)
             if [[ ${#queue_files[@]} -ne 1 ]]; then
