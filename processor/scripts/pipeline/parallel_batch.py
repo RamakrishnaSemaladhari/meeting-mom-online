@@ -166,6 +166,7 @@ def transcribe_batch(wav, index, hint):
     if FALLBACK_MODEL.exists() and FALLBACK_MODEL.stat().st_size > 0 and FALLBACK_MODEL != WHISPER_MODEL:
         models.append(("fallback", FALLBACK_MODEL))
     attempts = []
+    best_data, best_segments, best_model, best_score = None, [], "", -1
     for label, model in models:
         data = whisper_json(wav, WORK / f"transcript_{index:03d}_{label}", hint, model=model)
         segments = ai_mod.segments_from_whisper(data)
@@ -174,16 +175,23 @@ def transcribe_batch(wav, index, hint):
         if encoding_replacements:
             verdict["passed"] = False
             verdict["problems"].insert(0, f"Whisper output contained {encoding_replacements} invalid UTF-8 sequence(s)")
+        metrics = verdict["metrics"]
+        # Retain the most informative attempt for a clearly labelled best-effort
+        # transcript even when every model fails the acceptance gate.
+        score = int(metrics.get("usable_characters", 0)) - 20 * int(metrics.get("invalid_characters", 0))
+        if score > best_score and segments:
+            best_data, best_segments, best_model, best_score = data, segments, model.name, score
         attempts.append({"label": label, "model": model.name, "passed": verdict["passed"],
-                         "problems": verdict["problems"], "metrics": verdict["metrics"],
+                         "problems": verdict["problems"], "metrics": metrics,
                          "invalid_utf8_replacements": encoding_replacements})
         if verdict["passed"]:
             return data, segments, {"status": "ok", "passed": True, "model_used": model.name,
                                     "attempts": attempts, "audio": report, "warnings": warnings}
     no_text = all(a["metrics"]["usable_characters"] < MIN_CHARS for a in attempts)
     reasons = "; ".join(f'{a["model"]}: ' + ", ".join(a["problems"]) for a in attempts)
-    return None, [], {"status": "silent" if no_text else "rejected", "passed": False,
-                      "reason": reasons, "attempts": attempts, "audio": report}
+    return best_data, best_segments, {"status": "silent" if no_text else "rejected", "passed": False,
+                      "model_used": best_model, "reason": reasons, "attempts": attempts,
+                      "audio": report, "warnings": warnings}
 
 
 def empty_batch_ai(flag, index, start, end, batch_model):
@@ -474,16 +482,38 @@ def stage_worker():
         hint = language_hint(metadata.get("language_hint", ""))
         data, local, quality = transcribe_batch(wav, index, hint)
         batch_model = env("AI_BATCH_MODEL", "qwen3:1.7b-q4_K_M")
-        if quality["status"] != "ok":
+        if quality["status"] != "ok" and not local:
             write_empty_batch(store, batch_folder, index, start, end, quality, batch_model)
             write_batch_status(store, batches_folder, index, total, "COMPLETED",
-                               f"Batch {index}/{total} complete - no usable speech ({quality['status']})", start, end,
+                               f"Batch {index}/{total} complete - no speech text available ({quality['status']})", start, end,
                                quality_status=quality["status"], quality_reason=sanitize(quality.get("reason", ""))[:300])
             source.unlink(missing_ok=True)
             wav.unlink(missing_ok=True)
             return
         original = _shift_segments(local, start)
         data = _shift_whisper_data(data, start)
+        if quality["status"] != "ok":
+            data["_batch"] = {"index": index, "start_seconds": start, "end_seconds": end}
+            data["_quality"] = quality
+            warning = ("UNVERIFIED BEST-EFFORT TRANSCRIPT — failed automatic speech-quality checks. "
+                       "Recognition errors and repeated phrases may be present. Do not treat this text as verified evidence.")
+            transcript_text = warning + "\\n\\n" + "\\n".join(ai_mod.seg_line(x) for x in original) + "\\n"
+            store.upsert_text(batch_folder, "Original Transcript.txt", transcript_text)
+            store.upsert_text(batch_folder, "Transcript.json", dump(data), JSON_MIME)
+            store.upsert_text(batch_folder, "English Translation.txt", "Not generated because the source transcript failed quality checks.\\n")
+            store.upsert_text(batch_folder, "Translation.json", dump({"transcription": [], "result": {"language": "en"}, "_quality": {"engine": "not_run", "reason": "source transcript rejected"}}), JSON_MIME)
+            store.upsert_text(batch_folder, "Original + English Translation.txt", transcript_text)
+            flag = f"Window {index} ({ai_mod.fmt_ts(start)}-{ai_mod.fmt_ts(end)}) failed transcript quality checks. Best-effort transcript retained; summary and MoM withheld to avoid unsupported conclusions."
+            store.upsert_text(batch_folder, "AI Evidence.json", dump(empty_batch_ai(flag, index, start, end, batch_model)), JSON_MIME)
+            store.upsert_text(batch_folder, "Complete Conversation Summary.txt", "PROVISIONAL STATUS: No reliable summary generated because the transcript failed automatic quality checks. Review the best-effort timestamped transcript against the original audio.\\n")
+            store.upsert_text(batch_folder, "Executive Summary.txt", "Transcript quality check failed. No reliable executive summary or MoM was generated.\\n")
+            write_batch_status(store, batches_folder, index, total, "COMPLETED",
+                               f"Batch {index}/{total} — unverified transcript retained; AI summary withheld", start, end,
+                               quality_status="rejected", quality_reason=sanitize(quality.get("reason", ""))[:300],
+                               transcript_retained=True)
+            source.unlink(missing_ok=True)
+            wav.unlink(missing_ok=True)
+            return
         data["_batch"] = {"index": index, "start_seconds": start, "end_seconds": end}
         data["_quality"] = quality
         store.upsert_text(batch_folder, "Original Transcript.txt",
@@ -599,7 +629,61 @@ def stage_finalize():
     silent = sorted(i for i, q in window_quality.items() if q == "silent")
     rejected = sorted(i for i, q in window_quality.items() if q == "rejected")
     if len(silent) + len(rejected) == total:
-        raise MomError("MOM-019", f"No usable speech was found in any of the {total} ten-minute window(s). Check that the recording contains clear speech.")
+        # Graceful-degradation path: publish every available timestamped best-effort
+        # transcript, but do not translate, summarize, validate, or create a MoM.
+        all_original.sort(key=lambda x: x["start"])
+        warning = ("UNVERIFIED BEST-EFFORT TRANSCRIPT — one or more speech-quality checks failed. "
+                   "The text may contain recognition errors, repetitions or omissions. "
+                   "It is provided for manual review only and must not be treated as verified evidence.\\n\\n")
+        transcript_text = warning + ("\\n".join(ai_mod.seg_line(x) for x in all_original) if all_original else
+                                      "No usable speech text was produced by the transcription models.")
+        store.upsert_text(transcript_folder, "Original Transcript - Complete Meeting.txt", transcript_text + "\\n")
+        store.upsert_text(transcript_folder, "Transcript.json", dump({
+            "transcription": [
+                {"offsets": {"from": int(x["start"]*1000), "to": int(x["end"]*1000)}, "text": x["text"]}
+                for x in all_original
+            ],
+            "_quality": {"status": "rejected", "silent_windows": silent, "rejected_windows": rejected,
+                         "note": "Best-effort transcript only; automatic quality gate failed."}
+        }), JSON_MIME)
+        fallback_summary = ("PROVISIONAL PROCESSING SUMMARY\\n"
+            f"Meeting: {metadata.get('title') or 'Untitled meeting'}\\n"
+            f"Recording duration: {duration:.0f} seconds\\n"
+            f"Transcription outcome: quality checks failed in all {total} window(s) "
+            f"({len(rejected)} rejected; {len(silent)} silent/no-speech).\\n"
+            "A reliable conversation summary, English translation and formal MoM could not be generated "
+            "without risking unsupported or fabricated content. The timestamped best-effort transcript "
+            "is available for manual review against the original audio.\\n")
+        store.upsert_text(ai_folder, "Complete Conversation Summary.txt", fallback_summary)
+        store.upsert_text(ai_folder, "Executive Summary.txt", fallback_summary)
+        store.upsert_text(ai_folder, "AI Evidence.json", dump({
+            "validated": False, "quality_status": "rejected",
+            "executive_summary": fallback_summary,
+            "complete_conversation_summary": fallback_summary,
+            "discussion_points": [], "decisions": [], "action_items": [], "commitments": [],
+            "open_questions": [], "next_meeting": [],
+            "review_flags": ["Transcript failed automatic quality checks; no AI-derived meeting facts or MoM were generated."],
+            "batch_manifest": {"total": total, "silent_windows": silent, "rejected_windows": rejected}
+        }), JSON_MIME)
+        store.upsert_text(translation_folder, "English Translation - Complete Meeting.txt",
+                          "Not generated: source transcript failed quality checks.\\n")
+        store.upsert_text(translation_folder, "Original + English Translation - Complete Meeting.txt", transcript_text + "\\n")
+        store.upsert_text(meeting, "PROCESSING_STATUS.json", dump({
+            "meeting_id": env("MEETING_ID"), "status": "PARTIAL", "stage": "FALLBACK_AVAILABLE",
+            "progress_percent": 100, "current_stage": "manual_review",
+            "message": "Best-effort transcript and processing summary are available; transcript quality failed, so no formal MoM was generated.",
+            **github_run_fields(), "updated_at": now(), "completed_at": now(),
+            "batch_index": total, "batch_total": total
+        }), JSON_MIME)
+        store.upsert_text(mom_folder, "PROCESSING_COMPLETE.json", dump({
+            "meeting_id": env("MEETING_ID"), "status": "partial",
+            "completed_at": now(), "mom_generated": False,
+            "fallback_outputs": ["TRANSCRIPT/Original Transcript - Complete Meeting.txt",
+                                "AI/Complete Conversation Summary.txt", "AI/Executive Summary.txt"],
+            "quality_status": "rejected", "silent_windows": silent, "rejected_windows": rejected
+        }), JSON_MIME)
+        log("PARTIAL: best-effort transcript published; no formal MoM generated.")
+        return
     if rejected and len(rejected) * 2 >= total:
         raise MomError("MOM-019", f"{len(rejected)} of {total} ten-minute windows failed the transcript quality check (windows {', '.join(map(str, rejected))}); too much of the meeting would be missing.")
 
