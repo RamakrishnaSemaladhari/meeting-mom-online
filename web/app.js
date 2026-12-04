@@ -169,10 +169,12 @@ async function controlBackgroundMeeting(id,action,button) {
   if(button){button.disabled=true;button.textContent=action==="delete"?"DELETING…":action==="pause"?"PAUSING…":action==="resume"?"RESUMING…":"RE-RUNNING…";}
   try{
     const payload={action:action==="pause"?"pause_processing":action==="resume"?"resume_processing":action==="rerun"?"rerun_processing":"delete_meeting",meeting_id:id,meeting_folder_id:item.meetingFolderId,audio_folder_id:item.audioFolderId,audio_file_id:item.audioFileId,run_id:item.runId?String(item.runId):""};
+    const requestStarted=new Date().toISOString();
     const result=await gatewayPost(payload);
     if(action==="delete"){backgroundProcessing=backgroundProcessing.filter(x=>x.id!==id);saveBackgroundProcessingQueue();renderBackgroundProcessing();status("Meeting removed from the active UI. Google Drive files and results were preserved.","success");return;}
     updateBackgroundProcessing(id,{registryStatus:result.status||"PROCESSING",statusText:action==="pause"?"Paused — existing results preserved":action==="resume"?"Resuming processing":"Re-run requested",stage:action==="pause"?"paused":"checking",percent:action==="pause"?Number(item.percent||0):0,runId:""});
     setTimeout(()=>syncRegistryMeetings(),1200);
+    if(action==="rerun"||action==="resume") setTimeout(()=>findAndMonitorLatestRun(Object.assign({},item,{runId:""}),requestStarted),2500);
   }catch(err){if(button)button.disabled=false;status("Meeting control failed: "+err.message,"error");}
 }
 
@@ -1739,7 +1741,9 @@ async function findAndMonitorLatestRun(item,requestStarted) {
     // CONTROL_STATUS.json is the authoritative bridge between Apps Script
     // and the exact GitHub Actions run for this meeting. Never guess by
     // selecting the newest repository_dispatch run.
-    const control = await readControlStatus(item);
+    let control = await readControlStatus(item);
+    // A control file older than this request belongs to an earlier run.
+    if (control?.updated_at && Date.parse(control.updated_at) < Date.parse(requestStarted) - 60000) control = null;
     const controlledRunId = control?.github?.run_id ? String(control.github.run_id) : "";
     const controlStatus = String(control?.control_status || "").toUpperCase();
 

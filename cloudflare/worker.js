@@ -239,12 +239,39 @@ async function validateShare(env, token) {
   if (!row || row.disabled || Date.now() > row.expires_at || row.used_count >= row.max_uses) return null;
   return row;
 }
+// An upload is "dispatching:<ms>" from the moment one request claims it until GitHub's acceptance is recorded in D1.
+const DISPATCH_GRACE_MS = 5*60*1000;
+const isDispatching = (state) => String(state||"").startsWith("dispatching:");
+async function findDispatchedRun(env, meetingId, sinceMs) {
+  const since = new Date(sinceMs - 60000).toISOString().replace(/\.\d{3}Z$/,"Z");
+  const response = await fetch("https://api.github.com/repos/" + (env.GITHUB_REPOSITORY || "RamakrishnaSemaladhari/meeting-mom-online") + "/actions/workflows/meeting-mom-r2.yml/runs?event=repository_dispatch&per_page=100&created=" + encodeURIComponent(">=" + since), {
+    headers:{ "authorization":"Bearer " + env.GITHUB_TOKEN, "accept":"application/vnd.github+json", "x-github-api-version":"2022-11-28", "user-agent":"meeting-mom-r2-gateway" }
+  });
+  if (!response.ok) throw new Error("Cannot confirm the earlier dispatch: GitHub run list returned HTTP " + response.status);
+  const runs = (await response.json()).workflow_runs || [];
+  return runs.some(r => String(r.display_title||r.name||"").endsWith(" " + meetingId) && !["cancelled","skipped"].includes(r.conclusion));
+}
+async function moveState(env, id, from, to) {
+  const result = await env.DB.prepare("UPDATE upload_intents SET state=? WHERE id=? AND state=?").bind(to,id,from).run();
+  return result.meta.changes === 1;
+}
+async function recordDispatched(env, id, hash, claim) {
+  // One transaction, both guarded by the claim, so the share link is counted exactly once.
+  await env.DB.batch([
+    env.DB.prepare("UPDATE share_links SET used_count=used_count+1 WHERE token_hash=? AND EXISTS (SELECT 1 FROM upload_intents WHERE id=? AND state=?)").bind(hash,id,claim),
+    env.DB.prepare("UPDATE upload_intents SET state='queued' WHERE id=? AND state=?").bind(id,claim)
+  ]);
+}
 async function dispatch(env, payload) {
   const response = await fetch("https://api.github.com/repos/" + (env.GITHUB_REPOSITORY || "RamakrishnaSemaladhari/meeting-mom-online") + "/dispatches", {
     method:"POST", headers:{ "authorization":"Bearer " + env.GITHUB_TOKEN, "accept":"application/vnd.github+json", "content-type":"application/json", "x-github-api-version":"2022-11-28", "user-agent":"meeting-mom-r2-gateway" },
-    body:JSON.stringify({event_type:"meeting-ready",client_payload:payload})
+    body:JSON.stringify({event_type:"meeting-ready-r2",client_payload:payload})
   });
-  if (response.status !== 204) throw new Error("GitHub dispatch failed with HTTP " + response.status + ": " + (await response.text()).slice(0,300));
+  if (response.status !== 204) {
+    const error = new Error("GitHub dispatch failed with HTTP " + response.status + ": " + (await response.text()).slice(0,300));
+    error.rejected = response.status >= 400 && response.status < 500; // definitely not accepted
+    throw error;
+  }
 }
 function guestTrackingPage(token) { const body="<h1>Meeting MoM — Processing Status</h1><p>Your recording has been received. This page shows verified processing updates for this upload.</p><div id=\"status\" class=\"status\">Checking status…</div><div class=\"bar\"><i id=\"fill\"></i></div><div id=\"steps\"></div><p id=\"updated\" class=\"small\"></p><div id=\"outputs\"></div><button id=\"refresh\">Refresh status</button>"; const script="const token="+JSON.stringify(token)+",st=document.getElementById('status'),steps=document.getElementById('steps'),fill=document.getElementById('fill');const labels=['QUEUED','DOWNLOADING','CONVERTING','TRANSCRIBING','TRANSLATING','ANALYZING','SUMMARIZING','GENERATING_MOM','UPLOADING','COMPLETED'];function esc(x){return String(x||'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));}async function load(){try{const r=await fetch('/api/guest-status?token='+encodeURIComponent(token),{cache:'no-store'}),d=await r.json();if(!r.ok)throw Error(d.error||'Status unavailable');const n=labels.indexOf(d.status),p=d.progress_percent;st.innerHTML='<b>'+esc(d.title)+'</b><br><strong>'+esc(d.status)+'</strong><br>'+esc(d.message)+(d.error_message?'<br><span class=\"error\">'+esc(d.error_code)+' · '+esc(d.error_message)+'</span>':'');fill.style.width=(p===null?0:Math.max(0,Math.min(100,p)))+'%';steps.innerHTML=labels.map((x,i)=>'<div class=\"step '+(i<n?'done':i===n?'active':'')+'\">'+(i<n?'✓':i===n?'●':'○')+' '+x.replaceAll('_',' ')+'</div>').join('');document.getElementById('updated').textContent='Last updated: '+(d.updated_at?new Date(d.updated_at).toLocaleString():'Awaiting processor update');document.getElementById('outputs').innerHTML=(d.artifacts||[]).map(a=>'<div>'+esc(a.display_name)+' · '+esc(a.artifact_kind)+'</div>').join('');}catch(e){st.textContent=e.message;}}document.getElementById('refresh').onclick=load;load();setInterval(load,10000);"; return html(page("Meeting MoM Status",body,script)); }
 
@@ -488,7 +515,7 @@ export default {
     if(!row) return json({error:"Tracking reference not found."},404);
     let processor=null; const object=await env.BUCKET.get(row.prefix+"PROCESSING_STATUS.json");
     if(object){try{processor=await object.json();}catch(_){}}
-    const status=String(processor?.status||processor?.stage||(row.state==="queued"?"QUEUED":row.state==="uploaded"?"RECEIVED":row.state.toUpperCase())).toUpperCase();
+    const status=String(processor?.status||processor?.stage||(row.state==="queued"?"QUEUED":row.state==="uploaded"||isDispatching(row.state)?"RECEIVED":row.state.toUpperCase())).toUpperCase();
     const history=Array.isArray(processor?.history)?processor.history:[];
     const artifacts=status==="COMPLETED"?(await env.DB.prepare("SELECT artifact_kind,display_name,mime_type,byte_size FROM meeting_artifacts WHERE meeting_id=? ORDER BY created_at").bind(row.meeting_id).all()).results||[]:[];
     return json({ok:true,meeting_id:row.meeting_id,title:row.title||"Meeting upload",meeting_date:row.meeting_date||"",file_name:row.file_name,size_bytes:row.size_bytes,upload_state:row.state,status,stage:processor?.stage||status,progress_percent:Number.isFinite(Number(processor?.progress_percent))?Number(processor.progress_percent):null,message:processor?.message||"Recording received; waiting for processor status.",updated_at:processor?.updated_at||null,started_at:processor?.started_at||null,completed_at:processor?.completed_at||null,error_code:processor?.error_code||null,error_message:processor?.error_message||null,history,artifacts});
@@ -497,7 +524,7 @@ export default {
     const token = path.slice(7), valid = await validateShare(env,token);
     if (valid) return uploadPage(token);
     const tokenHash = await sha(token);
-    const pending = await env.DB.prepare("SELECT id FROM upload_intents WHERE token_hash=? AND state IN ('uploaded','queued')").bind(tokenHash).first();
+    const pending = await env.DB.prepare("SELECT id FROM upload_intents WHERE token_hash=? AND (state IN ('uploaded','queued') OR state LIKE 'dispatching:%')").bind(tokenHash).first();
     return pending ? uploadPage(token) : html(page("Upload link unavailable","<h1>Upload link unavailable</h1><p>This link has expired, has already been used, or is invalid. Contact the meeting organiser for a new link.</p>"),410);
    }
    if (request.method === "POST" && path === "/api/upload-intent") {
@@ -513,7 +540,7 @@ export default {
     if (prior) {
       if (prior.file_name === name && prior.mime_type === mime && Number(prior.size_bytes) === size) {
         if (prior.state === "created") return json({ok:true,upload_id:prior.id,upload_url:"/api/upload/"+prior.id,reused:true});
-        if (prior.state === "uploaded" || prior.state === "queued") return json({ok:true,upload_id:prior.id,upload_url:"/api/upload/"+prior.id,already_uploaded:true,reused:true});
+        if (prior.state === "uploaded" || prior.state === "queued" || isDispatching(prior.state)) return json({ok:true,upload_id:prior.id,upload_url:"/api/upload/"+prior.id,already_uploaded:true,reused:true});
       }
       return json({error:"This one-use upload link already has a different or completed upload attempt.",code:"UPLOAD_INTENT_ALREADY_EXISTS"},409);
     }
@@ -542,25 +569,42 @@ export default {
     const id=path.slice(14), token=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash=await sha(token);
     const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     if(!row) return json({error:"Upload intent not found for this authorization."},403);
-    const valid = row.state === "queued" ? true : await validateShare(env,token);
-    if(row.state!=="uploaded" && row.state!=="queued" || !valid) return json({error:"Upload is incomplete or the link is no longer valid."},403);
+    const accepted = row.state==="queued" || isDispatching(row.state);
+    if(!accepted && (row.state!=="uploaded" || !await validateShare(env,token))) return json({error:"Upload is incomplete or the link is no longer valid."},403);
+    // Already dispatched: never reset status, recount the share link or dispatch twice.
+    if(row.state==="queued") return json({ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id,already_queued:true});
     const q=await freeTierGate(env,{workerRequest:true,classA:2,classB:1,d1Bytes:8192,d1Reason:"meeting completion"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const obj=await env.BUCKET.head(row.object_key);
     if(!obj || obj.size!==row.size_bytes) return json({error:"Stored audio verification failed."},409);
+    const claim="dispatching:"+Date.now();
+    if(isDispatching(row.state)){
+      const claimedAt=Number(row.state.split(":")[1]);
+      if(await findDispatchedRun(env,row.meeting_id,claimedAt)){
+        await recordDispatched(env,id,hash,row.state);
+        return json({ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id,reconciled:true});
+      }
+      if(Date.now()-claimedAt<DISPATCH_GRACE_MS) return json({error:"Processing start is still being confirmed. Retry in a few minutes.",code:"DISPATCH_PENDING"},409);
+    }
+    if(!await moveState(env,id,row.state,claim)) return json({error:"Another request is already starting processing.",code:"DISPATCH_PENDING"},409);
+    try {
     const metadataKey=row.prefix+"meeting_metadata.json";
     await env.BUCKET.put(metadataKey,row.metadata_json,{httpMetadata:{contentType:"application/json; charset=utf-8"}});
     const statusKey=row.prefix+"PROCESSING_STATUS.json";
-    await env.BUCKET.put(statusKey,JSON.stringify({meeting_id:row.meeting_id,status:"QUEUED",stage:"QUEUED",progress_percent:0,message:"Audio received; waiting for processor",created_at:new Date().toISOString()},null,2),{httpMetadata:{contentType:"application/json"}});
+    if(!await env.BUCKET.head(statusKey)) await env.BUCKET.put(statusKey,JSON.stringify({meeting_id:row.meeting_id,status:"QUEUED",stage:"QUEUED",progress_percent:0,message:"Audio received; waiting for processor",created_at:new Date().toISOString()},null,2),{httpMetadata:{contentType:"application/json"}});
     const payload={meeting_id:row.meeting_id,meeting_folder_id:row.prefix,audio_folder_id:row.prefix+"AUDIO/",audio_file_id:row.object_key,metadata_file_id:metadataKey,storage_backend:"r2"};
-    await env.DB.prepare("UPDATE upload_intents SET state='queued' WHERE id=?").bind(id).run();
-    await env.DB.prepare("UPDATE share_links SET used_count=used_count+1 WHERE token_hash=?").bind(hash).run();
     if(row.owner_user_id){
       const meta=JSON.parse(row.metadata_json||"{}"), now=Date.now();
       await env.DB.prepare("INSERT INTO meeting_records (meeting_id,owner_user_id,title,meeting_date,created_at,storage_kind,storage_prefix) VALUES (?,?,?,?,?,'managed_r2',?) ON CONFLICT(meeting_id) DO UPDATE SET title=excluded.title,meeting_date=excluded.meeting_date").bind(row.meeting_id,row.owner_user_id,cleanTitle(meta.title),String(meta.date||"").slice(0,10),now,row.prefix).run();
       const entries=[["original_audio",row.file_name,row.mime_type,row.size_bytes,row.object_key],["meeting_metadata","meeting_metadata.json","application/json",row.metadata_json.length,metadataKey],["processing_status","PROCESSING_STATUS.json","application/json",null,statusKey]];
       for(const [kind,name,mimeType,sizeBytes,key] of entries){await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,object_key,created_at) VALUES (?,?,?,?,?,?,?,'managed_r2',?,?) ON CONFLICT(object_key) WHERE object_key IS NOT NULL DO UPDATE SET byte_size=excluded.byte_size WHERE meeting_artifacts.meeting_id=excluded.meeting_id AND meeting_artifacts.owner_user_id=excluded.owner_user_id").bind(crypto.randomUUID(),row.meeting_id,row.owner_user_id,kind,name,mimeType,sizeBytes,key,now).run();}
     }
-    await dispatch(env,payload);
+    await dispatch(env,payload).catch(e=>{e.dispatchAttempted=true;throw e;});
+    } catch(error) {
+      // Release the claim only when GitHub cannot have accepted the event; otherwise keep it for reconciliation.
+      if(!error.dispatchAttempted || error.rejected) await moveState(env,id,claim,"uploaded");
+      throw error;
+    }
+    await recordDispatched(env,id,hash,claim);
     return json({ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id});
    }
    return json({error:"Not found"},404);
