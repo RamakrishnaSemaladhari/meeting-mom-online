@@ -37,6 +37,11 @@ class RecoveryWorkflowContractTests(unittest.TestCase):
         self.assertIn("group: meeting-mom-recovery-global", self.text)
         self.assertIn("cancel-in-progress: false", self.text)
 
+    def test_manual_inputs_are_passed_through_environment_not_shell_interpolation(self):
+        self.assertIn("DISPATCH_MEETING_ID: ${{ inputs.meeting_id }}", self.text)
+        self.assertIn('meeting_id="$DISPATCH_MEETING_ID"', self.text)
+        self.assertNotIn('meeting_id="${{ inputs.meeting_id }}"', self.text)
+
 
 if __name__ == "__main__":
     unittest.main()
