@@ -718,62 +718,6 @@ def stage_finalize():
         log("PARTIAL: accepted windows isolated; rejected windows quarantined; formal MoM withheld.")
         return
     all_original.sort(key=lambda x: x["start"])
-        warning = ("UNVERIFIED BEST-EFFORT TRANSCRIPT — one or more speech-quality checks failed. "
-                   "The text may contain recognition errors, repetitions or omissions. "
-                   "It is provided for manual review only and must not be treated as verified evidence.\n\n")
-        transcript_text = warning + ("\n".join(ai_mod.seg_line(x) for x in all_original) if all_original else
-                                      "No usable speech text was produced by the transcription models.")
-        store.upsert_text(transcript_folder, "Original Transcript - Complete Meeting.txt", transcript_text + "\n")
-        store.upsert_text(transcript_folder, "Transcript.json", dump({
-            "transcription": [
-                {"offsets": {"from": int(x["start"]*1000), "to": int(x["end"]*1000)}, "text": x["text"]}
-                for x in all_original
-            ],
-            "_quality": {"status": "rejected", "silent_windows": silent, "rejected_windows": rejected,
-                         "note": "Best-effort transcript only; automatic quality gate failed."}
-        }), JSON_MIME)
-        fallback_summary = ("PROVISIONAL PROCESSING SUMMARY\n"
-            f"Meeting: {metadata.get('title') or 'Untitled meeting'}\n"
-            f"Recording duration: {duration:.0f} seconds\n"
-            f"Transcription outcome: quality checks failed in all {total} window(s) "
-            f"({len(rejected)} rejected; {len(silent)} silent/no-speech).\n"
-            "A reliable conversation summary, English translation and formal MoM could not be generated "
-            "without risking unsupported or fabricated content. The timestamped best-effort transcript "
-            "is available for manual review against the original audio.\n")
-        store.upsert_text(ai_folder, "Complete Conversation Summary.txt", fallback_summary)
-        store.upsert_text(ai_folder, "Executive Summary.txt", fallback_summary)
-        store.upsert_text(ai_folder, "AI Evidence.json", dump({
-            "validated": False, "quality_status": "rejected",
-            "executive_summary": fallback_summary,
-            "complete_conversation_summary": fallback_summary,
-            "discussion_points": [], "decisions": [], "action_items": [], "commitments": [],
-            "open_questions": [], "next_meeting": [],
-            "review_flags": ["Transcript failed automatic quality checks; no AI-derived meeting facts or MoM were generated."],
-            "batch_manifest": {"total": total, "silent_windows": silent, "rejected_windows": rejected}
-        }), JSON_MIME)
-        store.upsert_text(translation_folder, "English Translation - Complete Meeting.txt",
-                          "Not generated: source transcript failed quality checks.\n")
-        store.upsert_text(translation_folder, "Original + English Translation - Complete Meeting.txt", transcript_text + "\n")
-        store.upsert_text(meeting, "PROCESSING_STATUS.json", dump({
-            "meeting_id": env("MEETING_ID"), "status": "PARTIAL", "stage": "FALLBACK_AVAILABLE",
-            "progress_percent": 100, "current_stage": "manual_review",
-            "message": "Best-effort transcript and processing summary are available; transcript quality failed, so no formal MoM was generated.",
-            **github_run_fields(), "updated_at": now(), "completed_at": now(),
-            "batch_index": total, "batch_total": total
-        }), JSON_MIME)
-        store.upsert_text(mom_folder, "PROCESSING_COMPLETE.json", dump({
-            "meeting_id": env("MEETING_ID"), "status": "partial",
-            "completed_at": now(), "mom_generated": False,
-            "fallback_outputs": ["TRANSCRIPT/Original Transcript - Complete Meeting.txt",
-                                "AI/Complete Conversation Summary.txt", "AI/Executive Summary.txt"],
-            "quality_status": "rejected", "silent_windows": silent, "rejected_windows": rejected
-        }), JSON_MIME)
-        log("PARTIAL: best-effort transcript published; no formal MoM generated.")
-        return
-    if rejected and len(rejected) * 2 >= total:
-        raise MomError("MOM-019", f"{len(rejected)} of {total} ten-minute windows failed the transcript quality check (windows {', '.join(map(str, rejected))}); too much of the meeting would be missing.")
-
-    all_original.sort(key=lambda x: x["start"])
     all_translation.sort(key=lambda x: x["start"])
     store.upsert_text(transcript_folder, "Original Transcript - Complete Meeting.txt",
                       "\n".join(ai_mod.seg_line(s) for s in all_original) + "\n")
