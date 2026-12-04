@@ -418,11 +418,60 @@ def save_batch_checkpoint(store, meeting_folder, index, total):
 
 def write_batch_status(store, batches_folder, index, total, state, message, start, end, **extra):
     payload = {
+        "meeting_id": env("MEETING_ID"),
         "batch_index": index, "batch_total": total, "status": state,
         "message": message, "start_seconds": start, "end_seconds": end,
         "updated_at": now(), **extra
     }
     store.upsert_text(batches_folder, f"BATCH_STATUS_{index:03d}.json", dump(payload), JSON_MIME)
+
+    # Mirror each worker transition into the root status consumed by the portal.
+    # Previously only BATCH_STATUS_nnn.json changed, leaving the dashboard stuck
+    # at SPLITTING until finalization. Count completed batches from their durable
+    # per-batch records and retain monotonic progress across parallel workers.
+    meeting = env("MEETING_FOLDER_ID")
+    if not meeting:
+        return
+    completed = 0
+    for batch_no in range(1, total + 1):
+        meta = store.find_one(batches_folder, f"BATCH_STATUS_{batch_no:03d}.json")
+        if not meta:
+            continue
+        try:
+            batch_data = json.loads(store.read_bytes(meta["id"]).decode("utf-8"))
+            if str(batch_data.get("status", "")).upper() == "COMPLETED":
+                completed += 1
+        except Exception:
+            continue
+    stage_progress = {
+        "DOWNLOADING": 22, "CONVERTING": 28, "TRANSCRIBING": 36,
+        "ANALYZING": 48, "COMPLETED": 18 + int(52 * completed / max(total, 1))
+    }.get(str(state).upper(), 18)
+    try:
+        root = store.read_json(meeting, "PROCESSING_STATUS.json")
+    except Exception:
+        root = {}
+    current_run = env("GITHUB_RUN_ID")
+    recorded_run = str(root.get("github_run_id") or "")
+    if recorded_run and current_run and recorded_run != current_run:
+        # Never let a stale worker overwrite the current meeting run.
+        if recorded_run.isdigit() and current_run.isdigit() and int(recorded_run) > int(current_run):
+            return
+    progress = max(int(root.get("progress_percent", 18) or 18), stage_progress)
+    root.update({
+        "meeting_id": env("MEETING_ID"),
+        "status": "PROCESSING",
+        "stage": str(state).upper(),
+        "progress_percent": progress,
+        "current_stage": f"batch_{index:03d}_{str(state).lower()}",
+        "message": f"Batch {index}/{total}: {message}",
+        "batch_index": index,
+        "batch_total": total,
+        "duration_seconds": float(env("MEETING_DURATION_SECONDS", str(end))),
+        **github_run_fields(),
+        "updated_at": now()
+    })
+    store.upsert_text(meeting, "PROCESSING_STATUS.json", dump(root), JSON_MIME)
 
 
 def stage_worker():
