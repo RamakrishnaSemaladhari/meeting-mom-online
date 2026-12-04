@@ -624,7 +624,10 @@ def stage_finalize():
         if quality_status == "ok":
             # Only accepted source windows may enter translation and AI synthesis.
             batch_results.append(ai_data)
-            all_original.extend(ai_mod.segments_from_whisper(tdata))
+            accepted_segments = ai_mod.segments_from_whisper(tdata)
+            for segment in accepted_segments:
+                segment["_batch_index"] = index
+            all_original.extend(accepted_segments)
             all_translation.extend(ai_mod.segments_from_whisper(edata))
         elif quality_status == "rejected":
             # Preserve rejected text separately for manual audio review; never synthesize it.
