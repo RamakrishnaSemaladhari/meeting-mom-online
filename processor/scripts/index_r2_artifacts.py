@@ -17,6 +17,11 @@ def main():
     s3 = boto3.client("s3", endpoint_url=f"https://{os.environ['R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
         aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"], aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"], region_name="auto")
     prefix = f"meetings/{os.environ['MEETING_ID']}/"
+    # A quality-rejected/partial meeting must expose only its two human-review TXT files.
+    status_obj = s3.get_object(Bucket=os.environ["R2_BUCKET"], Key=prefix + "PROCESSING_STATUS.json")
+    status = json.loads(status_obj["Body"].read().decode("utf-8"))
+    txt_only_review = status.get("output_policy") == "TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM"
+    review_names = {"REVIEW ONLY - Timestamped Transcript.txt", "PROCESSING QUALITY SUMMARY.txt"}
     items, token = [], None
     while True:
         args = {"Bucket": os.environ["R2_BUCKET"], "Prefix": prefix}
@@ -26,6 +31,8 @@ def main():
             key = obj["Key"]
             if key.endswith("/"): continue
             name = key.rsplit("/", 1)[-1]
+            if txt_only_review and not ("/TRANSCRIPT/" in key and name in review_names):
+                continue
             mime = mimetypes.guess_type(name)[0] or "application/octet-stream"
             items.append({"object_key": key, "display_name": name, "mime_type": mime,
                           "byte_size": int(obj.get("Size", 0)), "etag": str(obj.get("ETag", "")).strip('"')})
