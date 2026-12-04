@@ -325,7 +325,7 @@ class ParallelWhisperEncoding(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_invalid_utf8_inside_whisper_json_is_recovered_for_quality_gate(self):
-        raw = b'{"result":{"language":"te"},"transcription":[{"offsets":{"from":0,"to":1000},"text":"hello \\xff"}]}'
+        raw = b'{"result":{"language":"te"},"transcription":[{"offsets":{"from":0,"to":1000},"text":"hello \xff"}]}'
 
         def fake_run(cmd, code):
             Path(cmd[cmd.index("-of") + 1] + ".json").write_bytes(raw)
@@ -333,7 +333,7 @@ class ParallelWhisperEncoding(unittest.TestCase):
         pbatch.run_cmd = fake_run
         data = pbatch.whisper_json(Path("audio.wav"), Path("whisper_out"), "auto")
         self.assertEqual(data["_encoding_replacements"], 1)
-        self.assertIn("\\ufffd", data["transcription"][0]["text"])
+        self.assertIn("\ufffd", data["transcription"][0]["text"])
 
     def test_invalid_utf8_primary_forces_clean_fallback_model(self):
         def whisper_data(segments, replacements=0):
