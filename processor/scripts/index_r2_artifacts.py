@@ -4,6 +4,7 @@ import mimetypes
 import os
 import sys
 import urllib.request
+import urllib.error
 
 import boto3
 
@@ -41,9 +42,21 @@ def main():
     payload = json.dumps({"meeting_id": os.environ["MEETING_ID"], "artifacts": items}).encode()
     req = urllib.request.Request(os.environ["MEETING_MOM_GATEWAY"].rstrip("/") + "/internal/index-artifacts",
         data=payload, headers={"content-type": "application/json", "authorization": "Bearer " + os.environ["MEETING_MOM_PROCESSOR_TOKEN"]}, method="POST")
-    with urllib.request.urlopen(req, timeout=60) as response:
-        result = json.loads(response.read().decode())
-    print(json.dumps({"indexed": result.get("indexed", 0), "discovered": len(items)}))
+    try:
+        with urllib.request.urlopen(req, timeout=60) as response:
+            response_body = response.read().decode("utf-8", errors="replace")
+            result = json.loads(response_body)
+            print(json.dumps({"indexed": result.get("indexed", 0), "discovered": len(items),
+                              "http_status": response.status}))
+    except urllib.error.HTTPError as exc:
+        # Preserve the actual gateway diagnostic. Never print request headers or credentials.
+        detail = exc.read().decode("utf-8", errors="replace")[:2000]
+        raise SystemExit(
+            f"Artifact index gateway rejected the request: HTTP {exc.code}; "
+            f"response={detail or exc.reason}"
+        ) from None
+    except urllib.error.URLError as exc:
+        raise SystemExit(f"Artifact index gateway is unreachable: {exc.reason}") from None
 
 
 if __name__ == "__main__":
