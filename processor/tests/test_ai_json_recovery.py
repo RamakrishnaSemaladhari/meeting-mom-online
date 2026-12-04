@@ -7,10 +7,13 @@ from processor.scripts.pipeline.errors import MomError
 
 class JsonRecoveryTests(unittest.TestCase):
     def test_extracts_json_from_fenced_response(self):
-        self.assertEqual(ai._decode_json_object(' ```json\\n{"ok":true}\\n``` '), {"ok": True})
+        self.assertEqual(ai._decode_json_object(' ```json\n{"ok":true}\n``` '), {"ok": True})
 
     def test_extracts_json_after_short_preamble(self):
         self.assertEqual(ai._decode_json_object('Result follows: {"items":[]}'), {"items": []})
+
+    def test_strips_bom_and_real_markdown_fence(self):
+        self.assertEqual(ai._decode_json_object("\\ufeff\\n```json\\n{\"ok\":true}\\n```"), {"ok": True})
 
     def test_retries_with_json_mode_after_schema_response_is_invalid(self):
         calls = []
