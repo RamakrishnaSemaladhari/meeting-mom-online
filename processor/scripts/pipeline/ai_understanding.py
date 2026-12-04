@@ -140,23 +140,51 @@ def _post(model, messages, as_json, temperature, timeout=900, schema=None, num_p
         raise MomError("MOM-008", f"Ollama is unavailable: {exc}")
 
 
+def _decode_json_object(content):
+    """Decode a JSON object even when a model adds fences or a short preamble."""
+    raw = (content or "").strip().lstrip("\\ufeff")
+    if not raw:
+        raise ValueError("empty model response")
+    raw = re.sub(r"^\\s*```(?:json)?\\s*|\\s*```\\s*$", "", raw, flags=re.I)
+    decoder = json.JSONDecoder()
+    for pos, char in enumerate(raw):
+        if char == "{":
+            try:
+                value, _ = decoder.raw_decode(raw[pos:])
+                if isinstance(value, dict):
+                    return value
+            except ValueError:
+                continue
+    raise ValueError("no complete JSON object in model response")
+
+
 def make_ollama_fns(model):
     def json_fn(prompt, schema=None):
         messages = [
-            {"role": "system", "content": "Return only the requested structured data. Never invent facts."},
+            {"role": "system", "content": "Return one complete JSON object only. Follow the requested fields. Never invent facts."},
             {"role": "user", "content": prompt}]
-        # First attempt uses schema-constrained decoding. If parsing still fails, retry
-        # once with the same schema at temperature 0 rather than asking the model to
-        # repair its own prose output.
-        content = _post(model, messages, True, 0.0, schema=schema)
-        try:
-            return json.loads(content)
-        except ValueError:
-            fixed = _post(model, messages, True, 0.0, schema=schema)
+        failures = []
+        # Attempt 1: constrained schema. Attempt 2: JSON mode (some model/schema
+        # combinations return an empty or truncated message despite a 200 response).
+        # Attempt 3: constrained schema with a larger output budget. Never retry the
+        # identical request; retain the original offline pipeline's schema contract.
+        attempts = [
+            {"schema": schema, "num_predict": None, "label": "schema"},
+            {"schema": "json", "num_predict": None, "label": "json_mode"},
+            {"schema": schema, "num_predict": max(3000, int(os.environ.get("AI_NUM_PREDICT", "1400"))), "label": "schema_extended"},
+        ]
+        for attempt in attempts:
             try:
-                return json.loads(fixed)
-            except ValueError:
-                raise MomError("MOM-010", "The AI model returned JSON that could not be parsed after schema-constrained retry.")
+                content = _post(model, messages, True, 0.0,
+                                schema=attempt["schema"],
+                                num_predict=attempt["num_predict"])
+                return _decode_json_object(content)
+            except (ValueError, TypeError) as exc:
+                failures.append(f'{attempt["label"]}: {exc}; chars={len(content or "") if "content" in locals() else 0}')
+                content = ""
+        # Preserve a useful machine-readable failure rather than hiding a broken AI
+        # response behind an empty MoM. Logs deliberately omit meeting/transcript text.
+        raise MomError("MOM-010", "Ollama failed to return a complete JSON object after schema, JSON-mode and extended-output attempts (" + "; ".join(failures) + ").")
 
     def text_fn(prompt):
         messages = [
