@@ -122,6 +122,14 @@ def assess_transcript(segments, audio_seconds=None):
         repeated_ratio = max(counts.values(), default=0) / len(normalized)
     run = _longest_duplicate_run(normalized)
     ngram_ratio = _ngram_loop_ratio(tokens)
+    # Whisper can emit a long, looping phrase inside one timestamped segment.
+    # A global score dilutes that corruption across an otherwise varied meeting.
+    segment_loop_ratios = [
+        _ngram_loop_ratio(_norm(text).split())
+        for text in texts
+        if len(_norm(text).split()) >= 40
+    ]
+    worst_segment_loop = max(segment_loop_ratios, default=0.0)
     bad_windows = _bad_window_share(tokens)
     replacements = compact.count("\ufffd")
     last_end = max((float(s.get("end", 0) or 0) for s in segments), default=0.0)
@@ -137,6 +145,8 @@ def assess_transcript(segments, audio_seconds=None):
             problems.append(f"{bad_windows:.0%} of the transcript has almost no distinct words (repetition loop)")
         if ngram_ratio >= NGRAM_LOOP_CEILING:
             problems.append(f"{ngram_ratio:.0%} of the text is the same phrase repeated")
+        if worst_segment_loop >= 0.35:
+            problems.append(f"a long transcript segment contains a repetition loop ({worst_segment_loop:.0%} repeated phrase patterns)")
     if repeated_ratio >= REPEATED_SEGMENT_CEILING:
         problems.append(f"{repeated_ratio:.0%} of the segments are identical")
     if run >= DUPLICATE_RUN_LIMIT:
@@ -155,6 +165,7 @@ def assess_transcript(segments, audio_seconds=None):
             "repeated_segment_ratio": round(repeated_ratio, 4),
             "longest_duplicate_run": run,
             "repeated_phrase_ratio": round(ngram_ratio, 4),
+            "worst_segment_repetition_ratio": round(worst_segment_loop, 4),
             "invalid_characters": replacements,
             "coverage_ratio": None if coverage is None else round(coverage, 3),
         },
