@@ -639,9 +639,75 @@ def stage_finalize():
     silent = sorted(i for i, q in window_quality.items() if q == "silent")
     rejected = sorted(i for i, q in window_quality.items() if q == "rejected")
     if silent or rejected:
-        # Any uncovered or rejected window makes the meeting incomplete. Publish only
-        # quality-accepted evidence as a partial record; isolate unverified text.
+        # Fail closed: a flagged recording exposes only two plain-text review files.
         all_original.sort(key=lambda x: x["start"])
+        best_effort_original.sort(key=lambda x: x["start"])
+        accepted_ids = sorted(i for i, q in window_quality.items() if q == "ok")
+        lines = [
+            "TRANSCRIPT — QUALITY REVIEW REQUIRED",
+            "STATUS: NOT FIT FOR DOWNSTREAM PROCESSING",
+            "Human review aid only. Do not feed this transcript into automated processing.",
+            "",
+        ]
+        combined = [(x, "VERIFIED WINDOW — quality gate passed", x.get("_batch_index")) for x in all_original]
+        combined += [(x, "UNVERIFIED WINDOW — failed quality gate; check against audio", x.get("_batch_index")) for x in best_effort_original]
+        combined.sort(key=lambda item: item[0]["start"])
+        last_window = None
+        for segment, label, window_index in combined:
+            if window_index != last_window:
+                lines.append(f"[WINDOW {window_index or 'UNKNOWN'}] {label}")
+                last_window = window_index
+            lines.append(ai_mod.seg_line(segment))
+        if not combined:
+            lines.append("No usable speech transcript was produced.")
+        if silent:
+            lines.extend(["", "SILENT / NO-SPEECH WINDOWS: " + ", ".join(map(str, silent))])
+        store.upsert_text(transcript_folder, "REVIEW ONLY - Timestamped Transcript.txt", "\n".join(lines) + "\n")
+
+        rejected_reasons = []
+        for index in rejected:
+            name = batch_folder_name(index, (index - 1) * BATCH_SECONDS,
+                                     min(index * BATCH_SECONDS, duration))
+            bid = batch_folders.get(name)
+            tr_meta = store.find_one(bid, "Transcript.json") if bid else None
+            if tr_meta:
+                try:
+                    q = json.loads(store.read_bytes(tr_meta["id"]).decode("utf-8")).get("_quality") or {}
+                    reason = q.get("reason") or "; ".join(
+                        problem for attempt in q.get("attempts", []) for problem in attempt.get("problems", []))
+                    rejected_reasons.append(f"Window {index}: {reason or 'quality gate rejected transcript'}")
+                except Exception:
+                    rejected_reasons.append(f"Window {index}: quality gate rejected transcript")
+        summary_lines = [
+            "PROCESSING / QUALITY SUMMARY",
+            "RESULT: PARTIAL — NOT FIT FOR DOWNSTREAM PROCESSING",
+            f"Meeting: {metadata.get('title') or 'Untitled meeting'}",
+            f"Recording duration: {duration:.1f} seconds",
+            f"Windows processed: {total}",
+            f"Windows accepted by transcript quality gate: {len(accepted_ids)}",
+            f"Windows rejected: {', '.join(map(str, rejected)) if rejected else 'None'}",
+            f"Silent / no-speech windows: {', '.join(map(str, silent)) if silent else 'None'}",
+            "",
+            "QUALITY FINDINGS:",
+            *(rejected_reasons or ["No transcript-quality rejection reason was recorded."]),
+            "",
+            "OUTPUT RESTRICTION:",
+            "Only this summary and the timestamped review transcript are provided.",
+            "No translation, AI evidence, structured transcript, decisions, action items, or formal MoM was generated.",
+            "The transcript is for human review only and is not approved for downstream workflow use.",
+        ]
+        store.upsert_text(transcript_folder, "PROCESSING QUALITY SUMMARY.txt", "\n".join(summary_lines) + "\n")
+        store.upsert_text(meeting, "PROCESSING_STATUS.json", dump({
+            "meeting_id": env("MEETING_ID"), "status": "PARTIAL", "stage": "PARTIAL_REVIEW_REQUIRED",
+            "progress_percent": 100, "current_stage": "manual_review",
+            "message": "Only review-only TXT transcript and quality summary are available; downstream processing blocked.",
+            "output_policy": "TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM",
+            **github_run_fields(), "updated_at": now(), "completed_at": now(),
+            "batch_index": total, "batch_total": total
+        }), JSON_MIME)
+        log("PARTIAL: published only timestamped review transcript and quality summary TXT; downstream outputs blocked.")
+        return
+    all_original.sort(key=lambda x: x["start"])
         all_translation.sort(key=lambda x: x["start"])
         best_effort_original.sort(key=lambda x: x["start"])
         if all_original:
