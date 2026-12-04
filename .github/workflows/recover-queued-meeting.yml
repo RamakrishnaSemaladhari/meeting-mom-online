@@ -72,6 +72,8 @@ jobs:
       MEETING_MOM_PROCESSOR_TOKEN: ${{ secrets.MEETING_MOM_PROCESSOR_TOKEN }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Resolve and validate meeting request
         id: request
         shell: bash
