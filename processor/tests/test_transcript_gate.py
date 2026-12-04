@@ -100,6 +100,16 @@ class QualityGate(unittest.TestCase):
                  "text": "అది మీరు చెప్పండి అది మీరు చెప్పండి" + (" అవును" if i % 7 == 0 else "")} for i in range(60)]
         self.assertFalse(assess_transcript(segs, audio_seconds=600)["passed"])
 
+    def test_long_loop_inside_one_segment_fails_even_when_other_segments_are_varied(self):
+        segs = healthy_segments(30, seed=11)
+        segs[15] = {
+            "start": 150.0, "end": 190.0,
+            "text": "What is it that you need to do " * 14
+        }
+        verdict = assess_transcript(segs, audio_seconds=300)
+        self.assertFalse(verdict["passed"])
+        self.assertTrue(any("long transcript segment" in p for p in verdict["problems"]))
+
     def test_run_of_duplicates_in_middle_of_good_text_fails(self):
         segs = healthy_segments(30)
         for i in range(10, 17):
