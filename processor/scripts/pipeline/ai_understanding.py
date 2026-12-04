@@ -142,10 +142,10 @@ def _post(model, messages, as_json, temperature, timeout=900, schema=None, num_p
 
 def _decode_json_object(content):
     """Decode a JSON object even when a model adds fences or a short preamble."""
-    raw = (content or "").strip().lstrip("\\ufeff")
+    raw = (content or "").strip().lstrip("\ufeff")
     if not raw:
         raise ValueError("empty model response")
-    raw = re.sub(r"^\\s*```(?:json)?\\s*|\\s*```\\s*$", "", raw, flags=re.I)
+    raw = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", raw, flags=re.I)
     decoder = json.JSONDecoder()
     for pos, char in enumerate(raw):
         if char == "{":
@@ -174,14 +174,18 @@ def make_ollama_fns(model):
             {"schema": schema, "num_predict": max(3000, int(os.environ.get("AI_NUM_PREDICT", "1400"))), "label": "schema_extended"},
         ]
         for attempt in attempts:
+            content = ""
             try:
                 content = _post(model, messages, True, 0.0,
                                 schema=attempt["schema"],
                                 num_predict=attempt["num_predict"])
                 return _decode_json_object(content)
+            except MomError as exc:
+                if exc.code == "MOM-009":
+                    raise
+                failures.append(f'{attempt["label"]}: {exc.code}; chars={len(content)}')
             except (ValueError, TypeError) as exc:
-                failures.append(f'{attempt["label"]}: {exc}; chars={len(content or "") if "content" in locals() else 0}')
-                content = ""
+                failures.append(f'{attempt["label"]}: invalid JSON ({exc}); chars={len(content)}')
         # Preserve a useful machine-readable failure rather than hiding a broken AI
         # response behind an empty MoM. Logs deliberately omit meeting/transcript text.
         raise MomError("MOM-010", "Ollama failed to return a complete JSON object after schema, JSON-mode and extended-output attempts (" + "; ".join(failures) + ").")
