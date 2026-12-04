@@ -599,7 +599,7 @@ def stage_finalize():
     mom_folder = folders.get("MOM") or store.ensure_folder(meeting, "MOM")
 
     batch_folders = {f["name"]: f["id"] for f in store.list_children(batches_folder, folders=True)}
-    batch_results, all_original, all_translation = [], [], []
+    batch_results, all_original, all_translation, best_effort_original = [], [], [], []
     missing = []
     window_quality = {}
     for index in range(1, total + 1):
@@ -616,22 +616,108 @@ def stage_finalize():
         if not ai_meta or not tr_meta or not en_meta:
             missing.append(index)
             continue
-        batch_results.append(json.loads(store.read_bytes(ai_meta["id"]).decode("utf-8")))
+        ai_data = json.loads(store.read_bytes(ai_meta["id"]).decode("utf-8"))
         tdata = json.loads(store.read_bytes(tr_meta["id"]).decode("utf-8"))
-        window_quality[index] = (tdata.get("_quality") or {}).get("status") or "ok"
+        quality_status = (tdata.get("_quality") or {}).get("status") or "ok"
+        window_quality[index] = quality_status
         edata = json.loads(store.read_bytes(en_meta["id"]).decode("utf-8"))
-        all_original.extend(ai_mod.segments_from_whisper(tdata))
-        all_translation.extend(ai_mod.segments_from_whisper(edata))
+        if quality_status == "ok":
+            # Only accepted source windows may enter translation and AI synthesis.
+            batch_results.append(ai_data)
+            all_original.extend(ai_mod.segments_from_whisper(tdata))
+            all_translation.extend(ai_mod.segments_from_whisper(edata))
+        elif quality_status == "rejected":
+            # Preserve rejected text separately for manual audio review; never synthesize it.
+            rejected_segments = ai_mod.segments_from_whisper(tdata)
+            for segment in rejected_segments:
+                segment["_batch_index"] = index
+            best_effort_original.extend(rejected_segments)
 
     if missing:
         raise MomError("MOM-019", "Parallel batches incomplete: " + ", ".join(map(str, missing)))
 
     silent = sorted(i for i, q in window_quality.items() if q == "silent")
     rejected = sorted(i for i, q in window_quality.items() if q == "rejected")
-    if len(silent) + len(rejected) == total:
-        # Graceful-degradation path: publish every available timestamped best-effort
-        # transcript, but do not translate, summarize, validate, or create a MoM.
+    if silent or rejected:
+        # Any uncovered or rejected window makes the meeting incomplete. Publish only
+        # quality-accepted evidence as a partial record; isolate unverified text.
         all_original.sort(key=lambda x: x["start"])
+        all_translation.sort(key=lambda x: x["start"])
+        best_effort_original.sort(key=lambda x: x["start"])
+        if all_original:
+            accepted_text = "\\n".join(ai_mod.seg_line(x) for x in all_original) + "\\n"
+        else:
+            accepted_text = "No windows passed the automatic transcript quality gate.\\n"
+        store.upsert_text(transcript_folder, "Original Transcript - PARTIAL verified windows.txt",
+                          "PARTIAL TRANSCRIPT — accepted windows only. Coverage gaps are listed below; this is not a complete meeting transcript.\\n\\n" + accepted_text)
+        store.upsert_text(transcript_folder, "Transcript.json", dump({
+            "transcription": [
+                {"offsets": {"from": int(x["start"]*1000), "to": int(x["end"]*1000)}, "text": x["text"]}
+                for x in all_original
+            ],
+            "_quality": {"status": "partial", "accepted_windows": sorted(i for i,q in window_quality.items() if q == "ok"),
+                         "silent_windows": silent, "rejected_windows": rejected}
+        }), JSON_MIME)
+        if best_effort_original:
+            unverified_text = ("UNVERIFIED BEST-EFFORT TEXT — DO NOT TREAT AS VERIFIED EVIDENCE. "
+                "These windows failed the transcript quality gate and require manual comparison with audio.\\n\\n" +
+                "\\n".join(f"[Window {x.get('_batch_index')}] {ai_mod.seg_line(x)}" for x in best_effort_original))
+            store.upsert_text(transcript_folder, "UNVERIFIED BEST-EFFORT - REVIEW AGAINST AUDIO.txt", unverified_text + "\\n")
+            store.upsert_text(transcript_folder, "Unverified Transcript.json", dump({
+                "transcription": [
+                    {"batch_index": x.get("_batch_index"), "offsets": {"from": int(x["start"]*1000), "to": int(x["end"]*1000)}, "text": x["text"]}
+                    for x in best_effort_original
+                ],
+                "_quality": {"status": "rejected", "rejected_windows": rejected, "manual_review_required": True}
+            }), JSON_MIME)
+        store.upsert_text(translation_folder, "English Translation - PARTIAL accepted windows.txt",
+                          ("\\n".join(ai_mod.seg_line(x) for x in all_translation) + "\\n") if all_translation
+                          else "Translation withheld: no accepted source windows were available.\\n")
+        store.upsert_text(translation_folder, "Original + English Translation - PARTIAL.txt",
+                          _combined_bilingual(all_original, all_translation) if all_original and all_translation else
+                          "Partial bilingual output unavailable; review the accepted original-language transcript.\\n")
+        flags = [
+            "PARTIAL COVERAGE: one or more windows were silent, missing, or failed transcript quality checks.",
+            "Only quality-accepted windows were included in the transcript, translation and AI synthesis.",
+            "No formal MoM was generated because the recording coverage is incomplete.",
+        ]
+        if rejected:
+            flags.append("Rejected windows require manual review against the original audio: " + ", ".join(map(str, rejected)))
+        if silent:
+            flags.append("No speech detected in windows: " + ", ".join(map(str, silent)))
+        partial_summary = ("PARTIAL PROCESSING — NOT A COMPLETE MEETING RECORD\\n"
+            f"Meeting: {metadata.get('title') or 'Untitled meeting'}\\n"
+            f"Recording duration: {duration:.0f} seconds\\n"
+            f"Accepted windows: {len([i for i,q in window_quality.items() if q == 'ok'])}/{total}\\n"
+            f"Rejected windows: {rejected or 'None'}\\nSilent/no-speech windows: {silent or 'None'}\\n"
+            "A formal MoM has been withheld because parts of the recording are not reliably covered.\\n")
+        store.upsert_text(ai_folder, "Complete Conversation Summary.txt", partial_summary)
+        store.upsert_text(ai_folder, "Executive Summary.txt", partial_summary)
+        store.upsert_text(ai_folder, "AI Evidence.json", dump({
+            "validated": False, "quality_status": "partial",
+            "executive_summary": partial_summary, "complete_conversation_summary": partial_summary,
+            "discussion_points": [], "decisions": [], "action_items": [], "commitments": [],
+            "open_questions": [], "next_meeting": [], "review_flags": flags,
+            "batch_manifest": {"total": total, "accepted_windows": sorted(i for i,q in window_quality.items() if q == "ok"),
+                               "silent_windows": silent, "rejected_windows": rejected}
+        }), JSON_MIME)
+        store.upsert_text(meeting, "PROCESSING_STATUS.json", dump({
+            "meeting_id": env("MEETING_ID"), "status": "PARTIAL", "stage": "PARTIAL_REVIEW_REQUIRED",
+            "progress_percent": 100, "current_stage": "manual_review",
+            "message": "Accepted windows are available separately; failed or silent windows are identified. Formal MoM withheld.",
+            **github_run_fields(), "updated_at": now(), "completed_at": now(),
+            "batch_index": total, "batch_total": total
+        }), JSON_MIME)
+        store.upsert_text(mom_folder, "PROCESSING_COMPLETE.json", dump({
+            "meeting_id": env("MEETING_ID"), "status": "partial", "completed_at": now(),
+            "mom_generated": False, "quality_status": "partial",
+            "accepted_windows": sorted(i for i,q in window_quality.items() if q == "ok"),
+            "silent_windows": silent, "rejected_windows": rejected,
+            "review_flags": flags
+        }), JSON_MIME)
+        log("PARTIAL: accepted windows isolated; rejected windows quarantined; formal MoM withheld.")
+        return
+    all_original.sort(key=lambda x: x["start"])
         warning = ("UNVERIFIED BEST-EFFORT TRANSCRIPT — one or more speech-quality checks failed. "
                    "The text may contain recognition errors, repetitions or omissions. "
                    "It is provided for manual review only and must not be treated as verified evidence.\n\n")
