@@ -264,11 +264,33 @@ jobs:
           if ! ollama list | awk 'NR>1 {print $1}' | grep -Fxq "$AI_FINAL_MODEL"; then ollama pull "$AI_FINAL_MODEL"; fi
       - name: Final synthesis and MoM
         run: python processor/scripts/pipeline/parallel_batch.py --mode finalize
-      - name: Index R2 meeting artifacts for user export
-        run: python processor/scripts/index_r2_artifacts.py
       - name: Cleanup
         if: always()
         run: rm -rf .meeting_work_parallel .meeting_work
+
+  index-artifacts:
+    needs: [prepare, parallel-batches, finalize]
+    if: ${{ needs.finalize.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      MEETING_MOM_GATEWAY: ${{ vars.MEETING_MOM_GATEWAY }}
+      MEETING_MOM_PROCESSOR_TOKEN: ${{ secrets.MEETING_MOM_PROCESSOR_TOKEN }}
+      MEETING_ID: ${{ needs.prepare.outputs.meeting_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: processor/requirements.txt
+      - run: pip install -r processor/requirements.txt
+      - name: Index R2 meeting artifacts for user export
+        run: python processor/scripts/index_r2_artifacts.py
 
   record-failure:
     if: ${{ always() && (needs.prepare.result != 'success' || needs.parallel-batches.result != 'success' || needs.finalize.result != 'success') }}
