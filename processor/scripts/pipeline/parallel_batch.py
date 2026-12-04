@@ -645,11 +645,11 @@ def stage_finalize():
         all_translation.sort(key=lambda x: x["start"])
         best_effort_original.sort(key=lambda x: x["start"])
         if all_original:
-            accepted_text = "\\n".join(ai_mod.seg_line(x) for x in all_original) + "\\n"
+            accepted_text = "\n".join(ai_mod.seg_line(x) for x in all_original) + "\n"
         else:
-            accepted_text = "No windows passed the automatic transcript quality gate.\\n"
+            accepted_text = "No windows passed the automatic transcript quality gate.\n"
         store.upsert_text(transcript_folder, "Original Transcript - PARTIAL verified windows.txt",
-                          "PARTIAL TRANSCRIPT — accepted windows only. Coverage gaps are listed below; this is not a complete meeting transcript.\\n\\n" + accepted_text)
+                          "PARTIAL TRANSCRIPT — accepted windows only. Coverage gaps are listed below; this is not a complete meeting transcript.\n\n" + accepted_text)
         store.upsert_text(transcript_folder, "Transcript.json", dump({
             "transcription": [
                 {"offsets": {"from": int(x["start"]*1000), "to": int(x["end"]*1000)}, "text": x["text"]}
@@ -660,9 +660,9 @@ def stage_finalize():
         }), JSON_MIME)
         if best_effort_original:
             unverified_text = ("UNVERIFIED BEST-EFFORT TEXT — DO NOT TREAT AS VERIFIED EVIDENCE. "
-                "These windows failed the transcript quality gate and require manual comparison with audio.\\n\\n" +
-                "\\n".join(f"[Window {x.get('_batch_index')}] {ai_mod.seg_line(x)}" for x in best_effort_original))
-            store.upsert_text(transcript_folder, "UNVERIFIED BEST-EFFORT - REVIEW AGAINST AUDIO.txt", unverified_text + "\\n")
+                "These windows failed the transcript quality gate and require manual comparison with audio.\n\n" +
+                "\n".join(f"[Window {x.get('_batch_index')}] {ai_mod.seg_line(x)}" for x in best_effort_original))
+            store.upsert_text(transcript_folder, "UNVERIFIED BEST-EFFORT - REVIEW AGAINST AUDIO.txt", unverified_text + "\n")
             store.upsert_text(transcript_folder, "Unverified Transcript.json", dump({
                 "transcription": [
                     {"batch_index": x.get("_batch_index"), "offsets": {"from": int(x["start"]*1000), "to": int(x["end"]*1000)}, "text": x["text"]}
@@ -671,11 +671,11 @@ def stage_finalize():
                 "_quality": {"status": "rejected", "rejected_windows": rejected, "manual_review_required": True}
             }), JSON_MIME)
         store.upsert_text(translation_folder, "English Translation - PARTIAL accepted windows.txt",
-                          ("\\n".join(ai_mod.seg_line(x) for x in all_translation) + "\\n") if all_translation
-                          else "Translation withheld: no accepted source windows were available.\\n")
+                          ("\n".join(ai_mod.seg_line(x) for x in all_translation) + "\n") if all_translation
+                          else "Translation withheld: no accepted source windows were available.\n")
         store.upsert_text(translation_folder, "Original + English Translation - PARTIAL.txt",
                           _combined_bilingual(all_original, all_translation) if all_original and all_translation else
-                          "Partial bilingual output unavailable; review the accepted original-language transcript.\\n")
+                          "Partial bilingual output unavailable; review the accepted original-language transcript.\n")
         flags = [
             "PARTIAL COVERAGE: one or more windows were silent, missing, or failed transcript quality checks.",
             "Only quality-accepted windows were included in the transcript, translation and AI synthesis.",
@@ -685,12 +685,12 @@ def stage_finalize():
             flags.append("Rejected windows require manual review against the original audio: " + ", ".join(map(str, rejected)))
         if silent:
             flags.append("No speech detected in windows: " + ", ".join(map(str, silent)))
-        partial_summary = ("PARTIAL PROCESSING — NOT A COMPLETE MEETING RECORD\\n"
-            f"Meeting: {metadata.get('title') or 'Untitled meeting'}\\n"
-            f"Recording duration: {duration:.0f} seconds\\n"
-            f"Accepted windows: {len([i for i,q in window_quality.items() if q == 'ok'])}/{total}\\n"
-            f"Rejected windows: {rejected or 'None'}\\nSilent/no-speech windows: {silent or 'None'}\\n"
-            "A formal MoM has been withheld because parts of the recording are not reliably covered.\\n")
+        partial_summary = ("PARTIAL PROCESSING — NOT A COMPLETE MEETING RECORD\n"
+            f"Meeting: {metadata.get('title') or 'Untitled meeting'}\n"
+            f"Recording duration: {duration:.0f} seconds\n"
+            f"Accepted windows: {len([i for i,q in window_quality.items() if q == 'ok'])}/{total}\n"
+            f"Rejected windows: {rejected or 'None'}\nSilent/no-speech windows: {silent or 'None'}\n"
+            "A formal MoM has been withheld because parts of the recording are not reliably covered.\n")
         store.upsert_text(ai_folder, "Complete Conversation Summary.txt", partial_summary)
         store.upsert_text(ai_folder, "Executive Summary.txt", partial_summary)
         store.upsert_text(ai_folder, "AI Evidence.json", dump({
