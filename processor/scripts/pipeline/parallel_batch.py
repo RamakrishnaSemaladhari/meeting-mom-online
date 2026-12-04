@@ -497,16 +497,16 @@ def stage_worker():
             data["_quality"] = quality
             warning = ("UNVERIFIED BEST-EFFORT TRANSCRIPT — failed automatic speech-quality checks. "
                        "Recognition errors and repeated phrases may be present. Do not treat this text as verified evidence.")
-            transcript_text = warning + "\\n\\n" + "\\n".join(ai_mod.seg_line(x) for x in original) + "\\n"
+            transcript_text = warning + "\n\n" + "\n".join(ai_mod.seg_line(x) for x in original) + "\n"
             store.upsert_text(batch_folder, "Original Transcript.txt", transcript_text)
             store.upsert_text(batch_folder, "Transcript.json", dump(data), JSON_MIME)
-            store.upsert_text(batch_folder, "English Translation.txt", "Not generated because the source transcript failed quality checks.\\n")
+            store.upsert_text(batch_folder, "English Translation.txt", "Not generated because the source transcript failed quality checks.\n")
             store.upsert_text(batch_folder, "Translation.json", dump({"transcription": [], "result": {"language": "en"}, "_quality": {"engine": "not_run", "reason": "source transcript rejected"}}), JSON_MIME)
             store.upsert_text(batch_folder, "Original + English Translation.txt", transcript_text)
             flag = f"Window {index} ({ai_mod.fmt_ts(start)}-{ai_mod.fmt_ts(end)}) failed transcript quality checks. Best-effort transcript retained; summary and MoM withheld to avoid unsupported conclusions."
             store.upsert_text(batch_folder, "AI Evidence.json", dump(empty_batch_ai(flag, index, start, end, batch_model)), JSON_MIME)
-            store.upsert_text(batch_folder, "Complete Conversation Summary.txt", "PROVISIONAL STATUS: No reliable summary generated because the transcript failed automatic quality checks. Review the best-effort timestamped transcript against the original audio.\\n")
-            store.upsert_text(batch_folder, "Executive Summary.txt", "Transcript quality check failed. No reliable executive summary or MoM was generated.\\n")
+            store.upsert_text(batch_folder, "Complete Conversation Summary.txt", "PROVISIONAL STATUS: No reliable summary generated because the transcript failed automatic quality checks. Review the best-effort timestamped transcript against the original audio.\n")
+            store.upsert_text(batch_folder, "Executive Summary.txt", "Transcript quality check failed. No reliable executive summary or MoM was generated.\n")
             write_batch_status(store, batches_folder, index, total, "COMPLETED",
                                f"Batch {index}/{total} — unverified transcript retained; AI summary withheld", start, end,
                                quality_status="rejected", quality_reason=sanitize(quality.get("reason", ""))[:300],
@@ -634,10 +634,10 @@ def stage_finalize():
         all_original.sort(key=lambda x: x["start"])
         warning = ("UNVERIFIED BEST-EFFORT TRANSCRIPT — one or more speech-quality checks failed. "
                    "The text may contain recognition errors, repetitions or omissions. "
-                   "It is provided for manual review only and must not be treated as verified evidence.\\n\\n")
-        transcript_text = warning + ("\\n".join(ai_mod.seg_line(x) for x in all_original) if all_original else
+                   "It is provided for manual review only and must not be treated as verified evidence.\n\n")
+        transcript_text = warning + ("\n".join(ai_mod.seg_line(x) for x in all_original) if all_original else
                                       "No usable speech text was produced by the transcription models.")
-        store.upsert_text(transcript_folder, "Original Transcript - Complete Meeting.txt", transcript_text + "\\n")
+        store.upsert_text(transcript_folder, "Original Transcript - Complete Meeting.txt", transcript_text + "\n")
         store.upsert_text(transcript_folder, "Transcript.json", dump({
             "transcription": [
                 {"offsets": {"from": int(x["start"]*1000), "to": int(x["end"]*1000)}, "text": x["text"]}
@@ -646,14 +646,14 @@ def stage_finalize():
             "_quality": {"status": "rejected", "silent_windows": silent, "rejected_windows": rejected,
                          "note": "Best-effort transcript only; automatic quality gate failed."}
         }), JSON_MIME)
-        fallback_summary = ("PROVISIONAL PROCESSING SUMMARY\\n"
-            f"Meeting: {metadata.get('title') or 'Untitled meeting'}\\n"
-            f"Recording duration: {duration:.0f} seconds\\n"
+        fallback_summary = ("PROVISIONAL PROCESSING SUMMARY\n"
+            f"Meeting: {metadata.get('title') or 'Untitled meeting'}\n"
+            f"Recording duration: {duration:.0f} seconds\n"
             f"Transcription outcome: quality checks failed in all {total} window(s) "
-            f"({len(rejected)} rejected; {len(silent)} silent/no-speech).\\n"
+            f"({len(rejected)} rejected; {len(silent)} silent/no-speech).\n"
             "A reliable conversation summary, English translation and formal MoM could not be generated "
             "without risking unsupported or fabricated content. The timestamped best-effort transcript "
-            "is available for manual review against the original audio.\\n")
+            "is available for manual review against the original audio.\n")
         store.upsert_text(ai_folder, "Complete Conversation Summary.txt", fallback_summary)
         store.upsert_text(ai_folder, "Executive Summary.txt", fallback_summary)
         store.upsert_text(ai_folder, "AI Evidence.json", dump({
@@ -666,8 +666,8 @@ def stage_finalize():
             "batch_manifest": {"total": total, "silent_windows": silent, "rejected_windows": rejected}
         }), JSON_MIME)
         store.upsert_text(translation_folder, "English Translation - Complete Meeting.txt",
-                          "Not generated: source transcript failed quality checks.\\n")
-        store.upsert_text(translation_folder, "Original + English Translation - Complete Meeting.txt", transcript_text + "\\n")
+                          "Not generated: source transcript failed quality checks.\n")
+        store.upsert_text(translation_folder, "Original + English Translation - Complete Meeting.txt", transcript_text + "\n")
         store.upsert_text(meeting, "PROCESSING_STATUS.json", dump({
             "meeting_id": env("MEETING_ID"), "status": "PARTIAL", "stage": "FALLBACK_AVAILABLE",
             "progress_percent": 100, "current_stage": "manual_review",
