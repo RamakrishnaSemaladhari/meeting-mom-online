@@ -35,6 +35,8 @@ async function openPortal(viewport = { width: 1280, height: 900 }, options = {})
     if (!u.pathname.startsWith("/api/")) return r.fulfill({ status: 204, body: "" });
     calls.push(m + " " + u.pathname);
     if (u.pathname === "/api/session/me") return r.fulfill({ json: { user: { email: "t@example.com", display_name: "Tester" } } });
+    if (m === "GET" && u.pathname === "/api/calendar-events") return r.fulfill({ json: { events: [] } });
+    if (m === "POST" && u.pathname === "/api/calendar-events/sync") return r.fulfill({ json: { ok: true } });
     if (u.pathname === "/api/meetings") return r.fulfill({ json: { meetings: options.meetings || [] } });
     if (u.pathname === "/api/export/meeting_demo/manifest") return r.fulfill({ json: options.manifest || { meeting: { title: "Demo meeting" }, artifacts: [] } });
     if (u.pathname === "/api/share-links") return r.fulfill({ json: { url: "/u/test-token" } });
@@ -98,7 +100,7 @@ test("managed meeting tracker shows live progress and downloadable files", async
   });
   await page.click('[data-tab="meetings"]');
   await page.waitForSelector('#meetingList button');
-  await page.getByRole("button", { name: /TRACK PROCESSING & VIEW FILES/i }).click();
+  await page.locator("#meetingList").getByRole("button", { name: /^Demo meeting/ }).click();
   await page.waitForSelector("#meetingDetails .managed-download");
   const details = await page.textContent("#meetingDetails");
   assert.match(details, /TRANSCRIBING/);
