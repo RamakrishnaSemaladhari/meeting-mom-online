@@ -20,7 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline.errors import MomError
 from pipeline.drive_store import DriveStore, select_audio
 from pipeline.status import now, sanitize, StatusReporter
-from pipeline.speech_quality import (MIN_CHARS, assess_audio, assess_transcript,\n                                     audio_report_from_ffmpeg, quarantine_corrupt_segments)
+from pipeline.speech_quality import (MIN_CHARS, assess_audio, assess_transcript,
+                                     audio_report_from_ffmpeg, quarantine_corrupt_segments)
 from pipeline import ai_understanding as ai_mod
 from pipeline.batch_processor import (
     _aggregate_batches,
