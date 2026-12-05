@@ -9,6 +9,10 @@ import urllib.error
 import boto3
 
 
+def is_review_only_status(status):
+    return status.get("output_policy") == "TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM"
+
+
 def main():
     required = ("R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET",
                 "MEETING_ID", "MEETING_MOM_GATEWAY", "MEETING_MOM_PROCESSOR_TOKEN")
@@ -21,7 +25,7 @@ def main():
     # A quality-rejected/partial meeting must expose only its two human-review TXT files.
     status_obj = s3.get_object(Bucket=os.environ["R2_BUCKET"], Key=prefix + "PROCESSING_STATUS.json")
     status = json.loads(status_obj["Body"].read().decode("utf-8"))
-    txt_only_review = status.get("output_policy") == "TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM"
+    txt_only_review = is_review_only_status(status)
     if txt_only_review:
         # A rejected transcript is deliberately not an exportable meeting result.
         # Do not call the authenticated Worker indexing route for review-only TXT
