@@ -27,6 +27,16 @@ on:
         options:
           - fresh
           - resume
+      whisper_language:
+        description: Whisper language hint for code-switched recordings
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - en
+          - te
+          - hi
 
 permissions:
   contents: read
@@ -63,6 +73,7 @@ jobs:
       audio_file_id: ${{ steps.request.outputs.audio_file_id }}
       verified_bytes: ${{ steps.request.outputs.verified_bytes }}
       processing_mode: ${{ steps.request.outputs.processing_mode }}
+      whisper_language: ${{ steps.request.outputs.whisper_language }}
     env:
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -82,6 +93,7 @@ jobs:
           DISPATCH_AUDIO_OBJECT: ${{ inputs.audio_object }}
           DISPATCH_VERIFIED_BYTES: ${{ inputs.verified_bytes }}
           DISPATCH_PROCESSING_MODE: ${{ inputs.processing_mode }}
+          DISPATCH_WHISPER_LANGUAGE: ${{ inputs.whisper_language }}
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
@@ -89,6 +101,7 @@ jobs:
             audio_object="$DISPATCH_AUDIO_OBJECT"
             verified_bytes="$DISPATCH_VERIFIED_BYTES"
             processing_mode="$DISPATCH_PROCESSING_MODE"
+            whisper_language="${DISPATCH_WHISPER_LANGUAGE:-auto}"
           else
             mapfile -t queue_files < <(git diff-tree --no-commit-id --name-only -r "$GITHUB_SHA" | grep -E '^\.github/retry-queue/[^/]+\.json$' || true)
             if [[ ${#queue_files[@]} -ne 1 ]]; then
@@ -100,12 +113,14 @@ jobs:
             audio_object="$(jq -r '.audio_object // empty' "$request_file")"
             verified_bytes="$(jq -r '.verified_bytes // empty' "$request_file")"
             processing_mode="$(jq -r '.processing_mode // "fresh"' "$request_file")"
+            whisper_language="$(jq -r '.whisper_language // "auto"' "$request_file")"
           fi
           [[ "$meeting_id" =~ ^[A-Za-z0-9_-]{8,100}$ ]] || { echo 'Invalid meeting_id' >&2; exit 1; }
           [[ "$audio_object" == "meetings/$meeting_id/AUDIO/"* ]] || { echo 'audio_object must be inside this meeting AUDIO folder' >&2; exit 1; }
           [[ "$audio_object" != *'..'* && "$audio_object" != *'?'* && "$audio_object" != *'#'* ]] || { echo 'Unsafe audio_object key' >&2; exit 1; }
           [[ "$verified_bytes" =~ ^[1-9][0-9]*$ ]] || { echo 'verified_bytes must be a positive integer' >&2; exit 1; }
           [[ "$processing_mode" == 'fresh' || "$processing_mode" == 'resume' ]] || { echo 'Unsupported processing_mode' >&2; exit 1; }
+          [[ "$whisper_language" == 'auto' || "$whisper_language" == 'en' || "$whisper_language" == 'te' || "$whisper_language" == 'hi' ]] || { echo 'Unsupported whisper_language' >&2; exit 1; }
           meeting_folder_id="meetings/$meeting_id/"
           audio_folder_id="meetings/$meeting_id/AUDIO/"
           {
@@ -115,6 +130,7 @@ jobs:
             echo "audio_file_id=$audio_object"
             echo "verified_bytes=$verified_bytes"
             echo "processing_mode=$processing_mode"
+            echo "whisper_language=$whisper_language"
           } >> "$GITHUB_OUTPUT"
           {
             echo "MEETING_ID=$meeting_id"
@@ -123,6 +139,7 @@ jobs:
             echo "AUDIO_FILE_ID=$audio_object"
             echo "VERIFIED_AUDIO_BYTES=$verified_bytes"
             echo "PROCESSING_MODE=$processing_mode"
+            echo "WHISPER_LANGUAGE=$whisper_language"
           } >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
@@ -184,6 +201,7 @@ jobs:
       AUDIO_FOLDER_ID: ${{ needs.prepare.outputs.audio_folder_id }}
       AUDIO_FILE_ID: ${{ needs.prepare.outputs.audio_file_id }}
       PROCESSING_MODE: ${{ needs.prepare.outputs.processing_mode }}
+      WHISPER_LANGUAGE: ${{ needs.prepare.outputs.whisper_language }}
       BATCH_INDEX: ${{ matrix.batch_index }}
       BATCH_TOTAL: ${{ needs.prepare.outputs.batch_total }}
       MEETING_DURATION_SECONDS: ${{ needs.prepare.outputs.duration_seconds }}
