@@ -22,6 +22,16 @@ def main():
     status_obj = s3.get_object(Bucket=os.environ["R2_BUCKET"], Key=prefix + "PROCESSING_STATUS.json")
     status = json.loads(status_obj["Body"].read().decode("utf-8"))
     txt_only_review = status.get("output_policy") == "TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM"
+    if txt_only_review:
+        # A rejected transcript is deliberately not an exportable meeting result.
+        # Do not call the authenticated Worker indexing route for review-only TXT
+        # files; this avoids turning an expected quality rejection into a second,
+        # unrelated Cloudflare gateway failure.
+        print(json.dumps({
+            "indexed": 0, "discovered": 0, "skipped": True,
+            "reason": "transcript quality gate rejected one or more audio windows; review-only outputs are not indexed"
+        }))
+        return
     review_names = {"REVIEW ONLY - Timestamped Transcript.txt", "PROCESSING QUALITY SUMMARY.txt"}
     items, token = [], None
     while True:
