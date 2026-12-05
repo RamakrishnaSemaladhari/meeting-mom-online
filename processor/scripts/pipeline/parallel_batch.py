@@ -236,6 +236,30 @@ def transcribe_batch(wav, index, hint):
     }
 
 
+def consolidate_final_ai(metadata, batch_results, all_original, all_translation,
+                         final_json_fn, final_text_fn, previous, final_model):
+    """Aggregate batch evidence, rebuilding from the clean full transcript if batch AI is empty."""
+    final_ai = _aggregate_batches(
+        metadata, batch_results, final_text_fn, previous=previous, model=final_model
+    )
+    complete = str(final_ai.get("complete_conversation_summary") or "").strip()
+    executive = str(final_ai.get("executive_summary") or "").strip()
+    if len(complete) < 120 or len(executive) < 40:
+        log("Batch AI summaries are incomplete; regenerating final evidence from the accepted full transcript.")
+        regenerated = ai_mod.run_understanding(
+            metadata, all_original, all_translation, final_json_fn, final_text_fn,
+            max_chars=int(env("AI_CHUNK_CHARS", "12000")), model=final_model
+        )
+        flags = list(final_ai.get("review_flags") or [])
+        for flag in regenerated.get("review_flags", []) or []:
+            if flag not in flags:
+                flags.append(flag)
+        regenerated["review_flags"] = flags
+        regenerated.setdefault("generated_with", {})["full_transcript_fallback"] = True
+        final_ai = regenerated
+    return final_ai
+
+
 def empty_batch_ai(flag, index, start, end, batch_model):
     evidence = {k: [] for k in ai_mod.OUTPUT_KEYS}
     evidence.update({"executive_summary": "", "complete_conversation_summary": "", "review_flags": [flag],
@@ -863,7 +887,7 @@ def stage_finalize():
                       bilingual_doc, DOCX_MIME)
 
     final_model = env("AI_FINAL_MODEL", "qwen3:4b-instruct-2507-q4_K_M")
-    _, final_text_fn = ai_mod.make_ollama_fns(final_model)
+    final_json_fn, final_text_fn = ai_mod.make_ollama_fns(final_model)
 
     store.upsert_text(meeting, "PROCESSING_STATUS.json", dump({
         "meeting_id": env("MEETING_ID"),
@@ -878,8 +902,12 @@ def stage_finalize():
         "updated_at": now()
     }), JSON_MIME)
 
-    # Reuse the established final aggregation logic; all evidence came from the batch workers.
-    final_ai = _aggregate_batches(metadata, batch_results, final_text_fn, previous=previous, model=final_model)
+    # Aggregate batch evidence; if batch AI returned no usable summary, regenerate from the
+    # accepted full transcript rather than allowing a blank/unsupported MoM through.
+    final_ai = consolidate_final_ai(
+        metadata, batch_results, all_original, all_translation,
+        final_json_fn, final_text_fn, previous, final_model
+    )
     if attendance:
         final_ai["attendance_evidence"] = attendance
     final_ai["continuity"] = {
