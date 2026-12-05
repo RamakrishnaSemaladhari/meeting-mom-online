@@ -20,7 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline.errors import MomError
 from pipeline.drive_store import DriveStore, select_audio
 from pipeline.status import now, sanitize, StatusReporter
-from pipeline.speech_quality import (MIN_CHARS, assess_audio, assess_transcript,\n                                     audio_report_from_ffmpeg, quarantine_corrupt_segments)
+from pipeline.speech_quality import (MIN_CHARS, assess_audio, assess_transcript,
+                                     audio_report_from_ffmpeg, quarantine_corrupt_segments)
 from pipeline import ai_understanding as ai_mod
 from pipeline.batch_processor import (
     _aggregate_batches,
@@ -616,7 +617,7 @@ def stage_worker():
                     f"[{ai_mod.fmt_ts(item['start'])} - {ai_mod.fmt_ts(item['end'])}] "
                     f"{item.get('reason', 'quality gate')}: {item.get('text', '')}"
                 )
-            store.upsert_text(batch_folder, "REVIEW REQUIRED - Quarantined Segments.txt", "\\n".join(review_lines) + "\\n")
+            store.upsert_text(batch_folder, "REVIEW REQUIRED - Quarantined Segments.txt", "\n".join(review_lines) + "\n")
         store.upsert_text(batch_folder, "Original Transcript.txt",
                           "\n".join(ai_mod.seg_line(s) for s in original) + "\n")
         store.upsert_text(batch_folder, "Transcript.json", dump(data), JSON_MIME)
@@ -837,7 +838,7 @@ def stage_finalize():
                 f"[{ai_mod.fmt_ts(item.get('start', 0))} - {ai_mod.fmt_ts(item.get('end', 0))}] "
                 f"{item.get('reason', 'quality gate')}: {item.get('text', '')}"
             )
-        store.upsert_text(transcript_folder, "REVIEW REQUIRED - Quarantined Segments.txt", "\\n".join(review_lines) + "\\n")
+        store.upsert_text(transcript_folder, "REVIEW REQUIRED - Quarantined Segments.txt", "\n".join(review_lines) + "\n")
     store.upsert_text(transcript_folder, "Original Transcript - Complete Meeting.txt",
                       "\n".join(ai_mod.seg_line(s) for s in all_original) + "\n")
     store.upsert_text(transcript_folder, "Transcript.json", dump({
