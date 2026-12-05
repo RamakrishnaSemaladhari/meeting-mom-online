@@ -538,6 +538,9 @@ def stage_worker():
             return
         original = _shift_segments(local, start)
         data = _shift_whisper_data(data, start)
+        for quarantined in quality.get("quarantined_segments", []):
+            quarantined["start"] = round(float(quarantined.get("start", 0)) + start, 2)
+            quarantined["end"] = round(float(quarantined.get("end", 0)) + start, 2)
         if quality["status"] != "ok":
             data["_batch"] = {"index": index, "start_seconds": start, "end_seconds": end}
             data["_quality"] = quality
@@ -562,6 +565,14 @@ def stage_worker():
             return
         data["_batch"] = {"index": index, "start_seconds": start, "end_seconds": end}
         data["_quality"] = quality
+        if quality.get("quarantined_segments"):
+            review_lines = ["QUARANTINED WHISPER SEGMENTS — VERIFY AGAINST ORIGINAL AUDIO", ""]
+            for item in quality["quarantined_segments"]:
+                review_lines.append(
+                    f"[{ai_mod.fmt_ts(item['start'])} - {ai_mod.fmt_ts(item['end'])}] "
+                    f"{item.get('reason', 'quality gate')}: {item.get('text', '')}"
+                )
+            store.upsert_text(batch_folder, "REVIEW REQUIRED - Quarantined Segments.txt", "\\n".join(review_lines) + "\\n")
         store.upsert_text(batch_folder, "Original Transcript.txt",
                           "\n".join(ai_mod.seg_line(s) for s in original) + "\n")
         store.upsert_text(batch_folder, "Transcript.json", dump(data), JSON_MIME)
@@ -572,6 +583,11 @@ def stage_worker():
         ai = ai_mod.run_understanding(
             metadata, original, [], json_fn, text_fn,
             max_chars=int(env("AI_CHUNK_CHARS", "12000")), model=batch_model)
+        if quality.get("quarantined_segments"):
+            ai.setdefault("review_flags", []).append(
+                f"{len(quality['quarantined_segments'])} suspected Whisper repetition segment(s) were excluded from AI synthesis; "
+                "review the quarantined-segments artifact against the original audio."
+            )
         lang = detected_language(data)
         if lang == "en":
             translation = [dict(s) for s in original]
@@ -646,6 +662,7 @@ def stage_finalize():
 
     batch_folders = {f["name"]: f["id"] for f in store.list_children(batches_folder, folders=True)}
     batch_results, all_original, all_translation, best_effort_original = [], [], [], []
+    all_quarantined = []
     missing = []
     window_quality = {}
     for index in range(1, total + 1):
@@ -664,8 +681,13 @@ def stage_finalize():
             continue
         ai_data = json.loads(store.read_bytes(ai_meta["id"]).decode("utf-8"))
         tdata = json.loads(store.read_bytes(tr_meta["id"]).decode("utf-8"))
-        quality_status = (tdata.get("_quality") or {}).get("status") or "ok"
+        quality = tdata.get("_quality") or {}
+        quality_status = quality.get("status") or "ok"
         window_quality[index] = quality_status
+        for quarantined in quality.get("quarantined_segments", []):
+            item = dict(quarantined)
+            item["batch_index"] = index
+            all_quarantined.append(item)
         edata = json.loads(store.read_bytes(en_meta["id"]).decode("utf-8"))
         if quality_status == "ok":
             # Only accepted source windows may enter translation and AI synthesis.
@@ -758,6 +780,20 @@ def stage_finalize():
         return
     all_original.sort(key=lambda x: x["start"])
     all_translation.sort(key=lambda x: x["start"])
+    if all_quarantined:
+        review_lines = [
+            "QUARANTINED WHISPER SEGMENTS — HUMAN REVIEW REQUIRED",
+            "These segments were excluded from translation, AI analysis and MoM generation because Whisper produced strong repetition loops.",
+            "Check each timestamp against the original audio before relying on any discussion omitted from the formal MoM.",
+            ""
+        ]
+        for item in sorted(all_quarantined, key=lambda x: x.get("start", 0)):
+            review_lines.append(
+                f"[Batch {item.get('batch_index', '?')}] "
+                f"[{ai_mod.fmt_ts(item.get('start', 0))} - {ai_mod.fmt_ts(item.get('end', 0))}] "
+                f"{item.get('reason', 'quality gate')}: {item.get('text', '')}"
+            )
+        store.upsert_text(transcript_folder, "REVIEW REQUIRED - Quarantined Segments.txt", "\\n".join(review_lines) + "\\n")
     store.upsert_text(transcript_folder, "Original Transcript - Complete Meeting.txt",
                       "\n".join(ai_mod.seg_line(s) for s in all_original) + "\n")
     store.upsert_text(transcript_folder, "Transcript.json", dump({
@@ -850,6 +886,7 @@ def stage_finalize():
         "ai_model": final_model, "outputs": {"mom_docx": docx_name,
         "executive_summary": True, "complete_conversation_summary": True},
         "validation": report, "parallel_batches": total,
+        "quality_review": {"quarantined_segments": len(all_quarantined), "required": bool(all_quarantined)},
         "silent_windows": silent, "rejected_windows": rejected,
         "attendance_present_count": attendance.get("present_count", 0) if attendance else 0,
         "continuity_used": bool(previous)
@@ -858,7 +895,8 @@ def stage_finalize():
     status = {
         "meeting_id": env("MEETING_ID"), "status": "COMPLETED", "stage": "COMPLETED",
         "progress_percent": 100, "current_stage": "batch_finalize",
-        "message": f"Completed {total} parallel batches and final synthesis.",
+        "message": (f"Completed {total} parallel batches and final synthesis." +
+                    (f" {len(all_quarantined)} Whisper segment(s) were quarantined for human review." if all_quarantined else "")),
         **github_run_fields(),
         "updated_at": now(), "completed_at": now(), "batch_index": total, "batch_total": total
     }
