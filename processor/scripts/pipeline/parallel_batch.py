@@ -919,7 +919,7 @@ def stage_finalize():
             all_translation = sorted(translated, key=lambda x: x["start"])
             store.upsert_text(
                 translation_folder, "English Translation - Complete Meeting.txt",
-                "\\n".join(ai_mod.seg_line(s) for s in all_translation) + "\\n"
+                "\n".join(ai_mod.seg_line(s) for s in all_translation) + "\n"
             )
             store.upsert_text(translation_folder, "Translation.json", dump({
                 "transcription": [
