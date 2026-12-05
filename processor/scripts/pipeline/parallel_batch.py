@@ -913,32 +913,43 @@ def stage_finalize():
         final_json_fn, final_text_fn, previous, final_model
     )
     non_english_source = any(lang not in ("en", "english") for lang in source_languages)
-    if non_english_source and not all_translation:
+    translation_fallback_used = False
+    translation_ratio = len(all_translation) / max(1, len(all_original))
+    if non_english_source and translation_ratio < 0.70:
         translated = _translation_from_ai(final_ai.get("translation_segments", []), all_original, 0)
-        if translated:
+        if len(translated) > len(all_translation):
             all_translation = sorted(translated, key=lambda x: x["start"])
-            store.upsert_text(
-                translation_folder, "English Translation - Complete Meeting.txt",
-                "\n".join(ai_mod.seg_line(s) for s in all_translation) + "\n"
+            translation_fallback_used = True
+        translation_ratio = len(all_translation) / max(1, len(all_original))
+        if translation_ratio < 0.70:
+            raise MomError(
+                "MOM-011",
+                f"English translation coverage is too low ({translation_ratio:.0%}); final MoM withheld."
             )
-            store.upsert_text(translation_folder, "Translation.json", dump({
-                "transcription": [
-                    {"offsets": {"from": int(s["start"] * 1000), "to": int(s["end"] * 1000)}, "text": s["text"]}
-                    for s in all_translation
-                ],
-                "result": {"language": "en"},
-                "_quality": {"engine": "AI", "source_languages": sorted(source_languages), "fallback": "final_model"}
-            }), JSON_MIME)
-            store.upsert_text(
-                translation_folder, "Original + English Translation - Complete Meeting.txt",
-                _combined_bilingual(all_original, all_translation)
-            )
-            bilingual_doc = WORK / "Original + English Translation - Complete Meeting.docx"
-            _build_bilingual_docx(bilingual_doc, metadata.get("title"), all_original, all_translation)
-            store.upsert_file(translation_folder, "Original + English Translation - Complete Meeting.docx",
-                              bilingual_doc, DOCX_MIME)
-        else:
-            raise MomError("MOM-011", "English translation could not be generated from the non-English transcript; final MoM withheld.")
+    if translation_fallback_used:
+        final_ai.setdefault("review_flags", []).append(
+            "English translation was regenerated from the accepted full transcript using the final AI model."
+        )
+        store.upsert_text(
+            translation_folder, "English Translation - Complete Meeting.txt",
+            "\n".join(ai_mod.seg_line(s) for s in all_translation) + "\n"
+        )
+        store.upsert_text(translation_folder, "Translation.json", dump({
+            "transcription": [
+                {"offsets": {"from": int(s["start"] * 1000), "to": int(s["end"] * 1000)}, "text": s["text"]}
+                for s in all_translation
+            ],
+            "result": {"language": "en"},
+            "_quality": {"engine": "AI", "source_languages": sorted(source_languages), "fallback": "final_model"}
+        }), JSON_MIME)
+        store.upsert_text(
+            translation_folder, "Original + English Translation - Complete Meeting.txt",
+            _combined_bilingual(all_original, all_translation)
+        )
+        bilingual_doc = WORK / "Original + English Translation - Complete Meeting.docx"
+        _build_bilingual_docx(bilingual_doc, metadata.get("title"), all_original, all_translation)
+        store.upsert_file(translation_folder, "Original + English Translation - Complete Meeting.docx",
+                          bilingual_doc, DOCX_MIME)
 
     if attendance:
         final_ai["attendance_evidence"] = attendance
