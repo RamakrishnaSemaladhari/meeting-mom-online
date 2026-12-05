@@ -184,6 +184,13 @@ def transcribe_batch(wav, index, hint):
         attempts.append({"label": label, "model": model.name, "passed": verdict["passed"],
                          "problems": verdict["problems"], "metrics": metrics,
                          "invalid_utf8_replacements": encoding_replacements})
+        # Keep the acceptance decision visible in Actions logs; the detailed
+        # per-window report is also persisted in R2 for the portal.
+        log("Transcript quality attempt: " + json.dumps({
+            "batch": index, "model": model.name, "passed": verdict["passed"],
+            "problems": verdict["problems"], "metrics": metrics,
+            "invalid_utf8_replacements": encoding_replacements
+        }, ensure_ascii=False))
         if verdict["passed"]:
             return data, segments, {"status": "ok", "passed": True, "model_used": model.name,
                                     "attempts": attempts, "audio": report, "warnings": warnings}
