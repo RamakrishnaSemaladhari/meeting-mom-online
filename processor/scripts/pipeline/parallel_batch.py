@@ -20,7 +20,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline.errors import MomError
 from pipeline.drive_store import DriveStore, select_audio
 from pipeline.status import now, sanitize, StatusReporter
-from pipeline.speech_quality import MIN_CHARS, assess_audio, assess_transcript, audio_report_from_ffmpeg
+from pipeline.speech_quality import (MIN_CHARS, assess_audio, assess_transcript,
+                                     audio_report_from_ffmpeg, quarantine_corrupt_segments)
 from pipeline import ai_understanding as ai_mod
 from pipeline.batch_processor import (
     _aggregate_batches,
@@ -158,7 +159,7 @@ def batch_audio_health(wav):
 
 
 def transcribe_batch(wav, index, hint):
-    """Primary Whisper -> quality gate -> fallback Whisper."""
+    """Primary Whisper -> segment quarantine -> whole-transcript gate -> fallback."""
     report, problems, warnings = batch_audio_health(wav)
     if problems:
         return None, [], {"status": "silent", "passed": False, "reason": " ".join(problems), "audio": report}
@@ -167,31 +168,96 @@ def transcribe_batch(wav, index, hint):
         models.append(("fallback", FALLBACK_MODEL))
     attempts = []
     best_data, best_segments, best_model, best_score = None, [], "", -1
+    best_quarantined = []
     for label, model in models:
         data = whisper_json(wav, WORK / f"transcript_{index:03d}_{label}", hint, model=model)
-        segments = ai_mod.segments_from_whisper(data)
+        raw_segments = ai_mod.segments_from_whisper(data)
+        segments, quarantined = quarantine_corrupt_segments(raw_segments)
         verdict = assess_transcript(segments, None)
         encoding_replacements = int(data.get("_encoding_replacements", 0) or 0)
         if encoding_replacements:
             verdict["passed"] = False
             verdict["problems"].insert(0, f"Whisper output contained {encoding_replacements} invalid UTF-8 sequence(s)")
-        metrics = verdict["metrics"]
-        # Retain the most informative attempt for a clearly labelled best-effort
-        # transcript even when every model fails the acceptance gate.
+
+        raw_chars = sum(len(str(s.get("text", ""))) for s in raw_segments)
+        accepted_chars = sum(len(str(s.get("text", ""))) for s in segments)
+        quarantined_duration = sum(max(0.0, float(s.get("end", 0)) - float(s.get("start", 0)))
+                                   for s in quarantined)
+        audio_duration = float(report.get("duration_seconds") or 0)
+        quarantined_time_share = quarantined_duration / audio_duration if audio_duration > 0 else 0.0
+        quarantined_text_share = (raw_chars - accepted_chars) / max(1, raw_chars)
+        if quarantined and (quarantined_time_share > 0.20 or quarantined_text_share > 0.40):
+            verdict["passed"] = False
+            verdict["problems"].append(
+                f"quarantined speech exceeds safety limits "
+                f"({quarantined_time_share:.0%} of audio time, {quarantined_text_share:.0%} of transcript text)"
+            )
+        metrics = dict(verdict["metrics"])
+        metrics.update({
+            "quarantined_segments": len(quarantined),
+            "quarantined_audio_share": round(quarantined_time_share, 4),
+            "quarantined_text_share": round(quarantined_text_share, 4)
+        })
         score = int(metrics.get("usable_characters", 0)) - 20 * int(metrics.get("invalid_characters", 0))
-        if score > best_score and segments:
-            best_data, best_segments, best_model, best_score = data, segments, model.name, score
-        attempts.append({"label": label, "model": model.name, "passed": verdict["passed"],
-                         "problems": verdict["problems"], "metrics": metrics,
-                         "invalid_utf8_replacements": encoding_replacements})
+        if score > best_score and raw_segments:
+            best_data, best_segments, best_model, best_score = data, raw_segments, model.name, score
+            best_quarantined = quarantined
+        attempts.append({
+            "label": label, "model": model.name, "passed": verdict["passed"],
+            "problems": verdict["problems"], "metrics": metrics,
+            "invalid_utf8_replacements": encoding_replacements
+        })
+        log(f"Transcript quality [{label} {model.name}]: " + json.dumps(attempts[-1]))
         if verdict["passed"]:
-            return data, segments, {"status": "ok", "passed": True, "model_used": model.name,
-                                    "attempts": attempts, "audio": report, "warnings": warnings}
+            rows = [
+                {"offsets": {"from": int(s["start"] * 1000), "to": int(s["end"] * 1000)},
+                 "text": s["text"]}
+                for s in segments
+            ]
+            if "transcription" in data:
+                data["transcription"] = rows
+            else:
+                data["segments"] = rows
+            if quarantined:
+                warnings = list(warnings) + [
+                    f"{len(quarantined)} suspected Whisper repetition segment(s) were quarantined for manual audio review."
+                ]
+            return data, segments, {
+                "status": "ok", "passed": True, "model_used": model.name,
+                "attempts": attempts, "audio": report, "warnings": warnings,
+                "quarantined_segments": quarantined, "metrics": metrics
+            }
     no_text = all(a["metrics"]["usable_characters"] < MIN_CHARS for a in attempts)
     reasons = "; ".join(f'{a["model"]}: ' + ", ".join(a["problems"]) for a in attempts)
-    return best_data, best_segments, {"status": "silent" if no_text else "rejected", "passed": False,
-                      "model_used": best_model, "reason": reasons, "attempts": attempts,
-                      "audio": report, "warnings": warnings}
+    return best_data, best_segments, {
+        "status": "silent" if no_text else "rejected", "passed": False,
+        "model_used": best_model, "reason": reasons, "attempts": attempts,
+        "audio": report, "warnings": warnings, "quarantined_segments": best_quarantined
+    }
+
+
+def consolidate_final_ai(metadata, batch_results, all_original, all_translation,
+                         final_json_fn, final_text_fn, previous, final_model):
+    """Aggregate batch evidence, rebuilding from the clean full transcript if batch AI is empty."""
+    final_ai = _aggregate_batches(
+        metadata, batch_results, final_text_fn, previous=previous, model=final_model
+    )
+    complete = str(final_ai.get("complete_conversation_summary") or "").strip()
+    executive = str(final_ai.get("executive_summary") or "").strip()
+    if len(complete) < 120 or len(executive) < 40:
+        log("Batch AI summaries are incomplete; regenerating final evidence from the accepted full transcript.")
+        regenerated = ai_mod.run_understanding(
+            metadata, all_original, all_translation, final_json_fn, final_text_fn,
+            max_chars=int(env("AI_CHUNK_CHARS", "12000")), model=final_model
+        )
+        flags = list(final_ai.get("review_flags") or [])
+        for flag in regenerated.get("review_flags", []) or []:
+            if flag not in flags:
+                flags.append(flag)
+        regenerated["review_flags"] = flags
+        regenerated.setdefault("generated_with", {})["full_transcript_fallback"] = True
+        final_ai = regenerated
+    return final_ai
 
 
 def empty_batch_ai(flag, index, start, end, batch_model):
@@ -541,6 +607,9 @@ def stage_worker():
             return
         original = _shift_segments(local, start)
         data = _shift_whisper_data(data, start)
+        for quarantined in quality.get("quarantined_segments", []):
+            quarantined["start"] = round(float(quarantined.get("start", 0)) + start, 2)
+            quarantined["end"] = round(float(quarantined.get("end", 0)) + start, 2)
         if quality["status"] != "ok":
             data["_batch"] = {"index": index, "start_seconds": start, "end_seconds": end}
             data["_quality"] = quality
@@ -565,6 +634,14 @@ def stage_worker():
             return
         data["_batch"] = {"index": index, "start_seconds": start, "end_seconds": end}
         data["_quality"] = quality
+        if quality.get("quarantined_segments"):
+            review_lines = ["QUARANTINED WHISPER SEGMENTS — VERIFY AGAINST ORIGINAL AUDIO", ""]
+            for item in quality["quarantined_segments"]:
+                review_lines.append(
+                    f"[{ai_mod.fmt_ts(item['start'])} - {ai_mod.fmt_ts(item['end'])}] "
+                    f"{item.get('reason', 'quality gate')}: {item.get('text', '')}"
+                )
+            store.upsert_text(batch_folder, "REVIEW REQUIRED - Quarantined Segments.txt", "\n".join(review_lines) + "\n")
         store.upsert_text(batch_folder, "Original Transcript.txt",
                           "\n".join(ai_mod.seg_line(s) for s in original) + "\n")
         store.upsert_text(batch_folder, "Transcript.json", dump(data), JSON_MIME)
@@ -575,6 +652,11 @@ def stage_worker():
         ai = ai_mod.run_understanding(
             metadata, original, [], json_fn, text_fn,
             max_chars=int(env("AI_CHUNK_CHARS", "12000")), model=batch_model)
+        if quality.get("quarantined_segments"):
+            ai.setdefault("review_flags", []).append(
+                f"{len(quality['quarantined_segments'])} suspected Whisper repetition segment(s) were excluded from AI synthesis; "
+                "review the quarantined-segments artifact against the original audio."
+            )
         lang = detected_language(data)
         if lang == "en":
             translation = [dict(s) for s in original]
@@ -649,6 +731,8 @@ def stage_finalize():
 
     batch_folders = {f["name"]: f["id"] for f in store.list_children(batches_folder, folders=True)}
     batch_results, all_original, all_translation, best_effort_original = [], [], [], []
+    all_quarantined = []
+    source_languages = set()
     missing = []
     window_quality = {}
     for index in range(1, total + 1):
@@ -667,8 +751,16 @@ def stage_finalize():
             continue
         ai_data = json.loads(store.read_bytes(ai_meta["id"]).decode("utf-8"))
         tdata = json.loads(store.read_bytes(tr_meta["id"]).decode("utf-8"))
-        quality_status = (tdata.get("_quality") or {}).get("status") or "ok"
+        source_language = detected_language(tdata)
+        if source_language:
+            source_languages.add(source_language)
+        quality = tdata.get("_quality") or {}
+        quality_status = quality.get("status") or "ok"
         window_quality[index] = quality_status
+        for quarantined in quality.get("quarantined_segments", []):
+            item = dict(quarantined)
+            item["batch_index"] = index
+            all_quarantined.append(item)
         edata = json.loads(store.read_bytes(en_meta["id"]).decode("utf-8"))
         if quality_status == "ok":
             # Only accepted source windows may enter translation and AI synthesis.
@@ -761,6 +853,20 @@ def stage_finalize():
         return
     all_original.sort(key=lambda x: x["start"])
     all_translation.sort(key=lambda x: x["start"])
+    if all_quarantined:
+        review_lines = [
+            "QUARANTINED WHISPER SEGMENTS — HUMAN REVIEW REQUIRED",
+            "These segments were excluded from translation, AI analysis and MoM generation because Whisper produced strong repetition loops.",
+            "Check each timestamp against the original audio before relying on any discussion omitted from the formal MoM.",
+            ""
+        ]
+        for item in sorted(all_quarantined, key=lambda x: x.get("start", 0)):
+            review_lines.append(
+                f"[Batch {item.get('batch_index', '?')}] "
+                f"[{ai_mod.fmt_ts(item.get('start', 0))} - {ai_mod.fmt_ts(item.get('end', 0))}] "
+                f"{item.get('reason', 'quality gate')}: {item.get('text', '')}"
+            )
+        store.upsert_text(transcript_folder, "REVIEW REQUIRED - Quarantined Segments.txt", "\n".join(review_lines) + "\n")
     store.upsert_text(transcript_folder, "Original Transcript - Complete Meeting.txt",
                       "\n".join(ai_mod.seg_line(s) for s in all_original) + "\n")
     store.upsert_text(transcript_folder, "Transcript.json", dump({
@@ -785,7 +891,7 @@ def stage_finalize():
                       bilingual_doc, DOCX_MIME)
 
     final_model = env("AI_FINAL_MODEL", "qwen3:4b-instruct-2507-q4_K_M")
-    _, final_text_fn = ai_mod.make_ollama_fns(final_model)
+    final_json_fn, final_text_fn = ai_mod.make_ollama_fns(final_model)
 
     store.upsert_text(meeting, "PROCESSING_STATUS.json", dump({
         "meeting_id": env("MEETING_ID"),
@@ -800,8 +906,51 @@ def stage_finalize():
         "updated_at": now()
     }), JSON_MIME)
 
-    # Reuse the established final aggregation logic; all evidence came from the batch workers.
-    final_ai = _aggregate_batches(metadata, batch_results, final_text_fn, previous=previous, model=final_model)
+    # Aggregate batch evidence; if batch AI returned no usable summary, regenerate from the
+    # accepted full transcript rather than allowing a blank/unsupported MoM through.
+    final_ai = consolidate_final_ai(
+        metadata, batch_results, all_original, all_translation,
+        final_json_fn, final_text_fn, previous, final_model
+    )
+    non_english_source = any(lang not in ("en", "english") for lang in source_languages)
+    translation_fallback_used = False
+    translation_ratio = len(all_translation) / max(1, len(all_original))
+    if non_english_source and translation_ratio < 0.70:
+        translated = _translation_from_ai(final_ai.get("translation_segments", []), all_original, 0)
+        if len(translated) > len(all_translation):
+            all_translation = sorted(translated, key=lambda x: x["start"])
+            translation_fallback_used = True
+        translation_ratio = len(all_translation) / max(1, len(all_original))
+        if translation_ratio < 0.70:
+            raise MomError(
+                "MOM-011",
+                f"English translation coverage is too low ({translation_ratio:.0%}); final MoM withheld."
+            )
+    if translation_fallback_used:
+        final_ai.setdefault("review_flags", []).append(
+            "English translation was regenerated from the accepted full transcript using the final AI model."
+        )
+        store.upsert_text(
+            translation_folder, "English Translation - Complete Meeting.txt",
+            "\n".join(ai_mod.seg_line(s) for s in all_translation) + "\n"
+        )
+        store.upsert_text(translation_folder, "Translation.json", dump({
+            "transcription": [
+                {"offsets": {"from": int(s["start"] * 1000), "to": int(s["end"] * 1000)}, "text": s["text"]}
+                for s in all_translation
+            ],
+            "result": {"language": "en"},
+            "_quality": {"engine": "AI", "source_languages": sorted(source_languages), "fallback": "final_model"}
+        }), JSON_MIME)
+        store.upsert_text(
+            translation_folder, "Original + English Translation - Complete Meeting.txt",
+            _combined_bilingual(all_original, all_translation)
+        )
+        bilingual_doc = WORK / "Original + English Translation - Complete Meeting.docx"
+        _build_bilingual_docx(bilingual_doc, metadata.get("title"), all_original, all_translation)
+        store.upsert_file(translation_folder, "Original + English Translation - Complete Meeting.docx",
+                          bilingual_doc, DOCX_MIME)
+
     if attendance:
         final_ai["attendance_evidence"] = attendance
     final_ai["continuity"] = {
@@ -853,6 +1002,7 @@ def stage_finalize():
         "ai_model": final_model, "outputs": {"mom_docx": docx_name,
         "executive_summary": True, "complete_conversation_summary": True},
         "validation": report, "parallel_batches": total,
+        "quality_review": {"quarantined_segments": len(all_quarantined), "required": bool(all_quarantined)},
         "silent_windows": silent, "rejected_windows": rejected,
         "attendance_present_count": attendance.get("present_count", 0) if attendance else 0,
         "continuity_used": bool(previous)
@@ -861,7 +1011,8 @@ def stage_finalize():
     status = {
         "meeting_id": env("MEETING_ID"), "status": "COMPLETED", "stage": "COMPLETED",
         "progress_percent": 100, "current_stage": "batch_finalize",
-        "message": f"Completed {total} parallel batches and final synthesis.",
+        "message": (f"Completed {total} parallel batches and final synthesis." +
+                    (f" {len(all_quarantined)} Whisper segment(s) were quarantined for human review." if all_quarantined else "")),
         **github_run_fields(),
         "updated_at": now(), "completed_at": now(), "batch_index": total, "batch_total": total
     }

@@ -109,6 +109,40 @@ def _ngram_loop_ratio(tokens, n=3):
     return looped / len(grams)
 
 
+def quarantine_corrupt_segments(segments):
+    """Remove only individually corrupted Whisper segments; preserve them for human review.
+
+    A segment is quarantined only when it contains a strong repeated-phrase loop
+    or impossible word density. The remaining transcript must still pass the
+    normal whole-transcript quality gate.
+    """
+    accepted, quarantined = [], []
+    for segment in segments:
+        text = str(segment.get("text", "")).strip()
+        tokens = _norm(text).split()
+        loop_ratio = _ngram_loop_ratio(tokens)
+        try:
+            start = float(segment.get("start", 0) or 0)
+            end = float(segment.get("end", start) or start)
+        except (TypeError, ValueError):
+            start, end = 0.0, 0.0
+        duration = max(0.0, end - start)
+        reasons = []
+        if len(tokens) >= 40 and loop_ratio >= 0.35:
+            reasons.append(f"strong repeated-phrase loop ({loop_ratio:.0%})")
+        if len(tokens) >= 80 and duration > 0 and len(tokens) / duration > 8.0:
+            reasons.append(f"impossible speech density ({len(tokens) / duration:.1f} words/second)")
+        if reasons:
+            quarantined.append({
+                "start": start, "end": end, "text": text,
+                "word_count": len(tokens), "loop_ratio": round(loop_ratio, 4),
+                "reason": "; ".join(reasons)
+            })
+        else:
+            accepted.append(segment)
+    return accepted, quarantined
+
+
 def assess_transcript(segments, audio_seconds=None):
     texts = [str(s.get("text", "")).strip() for s in segments if str(s.get("text", "")).strip()]
     compact = re.sub(r"\s+", " ", " ".join(texts)).strip()
