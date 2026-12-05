@@ -572,7 +572,7 @@ def stage_worker():
                     f"[{ai_mod.fmt_ts(item['start'])} - {ai_mod.fmt_ts(item['end'])}] "
                     f"{item.get('reason', 'quality gate')}: {item.get('text', '')}"
                 )
-            store.upsert_text(batch_folder, "REVIEW REQUIRED - Quarantined Segments.txt", "\\n".join(review_lines) + "\\n")
+            store.upsert_text(batch_folder, "REVIEW REQUIRED - Quarantined Segments.txt", "\n".join(review_lines) + "\n")
         store.upsert_text(batch_folder, "Original Transcript.txt",
                           "\n".join(ai_mod.seg_line(s) for s in original) + "\n")
         store.upsert_text(batch_folder, "Transcript.json", dump(data), JSON_MIME)
@@ -793,7 +793,7 @@ def stage_finalize():
                 f"[{ai_mod.fmt_ts(item.get('start', 0))} - {ai_mod.fmt_ts(item.get('end', 0))}] "
                 f"{item.get('reason', 'quality gate')}: {item.get('text', '')}"
             )
-        store.upsert_text(transcript_folder, "REVIEW REQUIRED - Quarantined Segments.txt", "\\n".join(review_lines) + "\\n")
+        store.upsert_text(transcript_folder, "REVIEW REQUIRED - Quarantined Segments.txt", "\n".join(review_lines) + "\n")
     store.upsert_text(transcript_folder, "Original Transcript - Complete Meeting.txt",
                       "\n".join(ai_mod.seg_line(s) for s in all_original) + "\n")
     store.upsert_text(transcript_folder, "Transcript.json", dump({
