@@ -384,6 +384,37 @@ class ParallelWhisperEncoding(unittest.TestCase):
         self.assertEqual(len(cleaned["transcription"]), 57)
         self.assertTrue(assess_transcript(accepted, audio_seconds=600)["passed"])
 
+    def test_finalizer_rebuilds_from_full_transcript_when_batch_ai_is_empty(self):
+        saved_aggregate = pbatch._aggregate_batches
+        saved_understanding = pbatch.ai_mod.run_understanding
+        calls = []
+        pbatch._aggregate_batches = lambda *args, **kwargs: {
+            "complete_conversation_summary": "", "executive_summary": "",
+            "review_flags": ["3 Whisper segments quarantined"], "generated_with": {}
+        }
+
+        def fake_understanding(metadata, original, translation, json_fn, text_fn, max_chars, model):
+            calls.append({"segments": len(original), "model": model})
+            return {
+                "complete_conversation_summary": "The meeting reviewed renewal performance, customer follow-ups, and pending operational issues. " * 3,
+                "executive_summary": "The team reviewed renewal performance and assigned follow-up work.",
+                "review_flags": [], "generated_with": {}
+            }
+
+        pbatch.ai_mod.run_understanding = fake_understanding
+        try:
+            result = pbatch.consolidate_final_ai(
+                {"title": "Test"}, [], healthy_segments(20), [],
+                None, None, None, "qwen3:4b"
+            )
+        finally:
+            pbatch._aggregate_batches = saved_aggregate
+            pbatch.ai_mod.run_understanding = saved_understanding
+        self.assertEqual(calls, [{"segments": 20, "model": "qwen3:4b"}])
+        self.assertGreater(len(result["complete_conversation_summary"]), 120)
+        self.assertTrue(result["generated_with"]["full_transcript_fallback"])
+        self.assertIn("3 Whisper segments quarantined", result["review_flags"])
+
     def test_invalid_utf8_primary_forces_clean_fallback_model(self):
         def whisper_data(segments, replacements=0):
             return {
