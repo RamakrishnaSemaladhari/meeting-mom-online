@@ -41,7 +41,15 @@ def main():
         if not token: break
     payload = json.dumps({"meeting_id": os.environ["MEETING_ID"], "artifacts": items}).encode()
     req = urllib.request.Request(os.environ["MEETING_MOM_GATEWAY"].rstrip("/") + "/internal/index-artifacts",
-        data=payload, headers={"content-type": "application/json", "authorization": "Bearer " + os.environ["MEETING_MOM_PROCESSOR_TOKEN"]}, method="POST")
+        data=payload, headers={
+            "content-type": "application/json",
+            "accept": "application/json",
+            "authorization": "Bearer " + os.environ["MEETING_MOM_PROCESSOR_TOKEN"],
+            # urllib's default Python-urllib UA is rejected by some Cloudflare edge
+            # browser-signature rules (error 1010) before the Worker can authenticate it.
+            "user-agent": "Mozilla/5.0 (compatible; MeetingMoMProcessor/1.0; +https://github.com/RamakrishnaSemaladhari/meeting-mom-online)",
+            "cache-control": "no-store"
+        }, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=60) as response:
             response_body = response.read().decode("utf-8", errors="replace")
