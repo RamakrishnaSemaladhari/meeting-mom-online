@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline.errors import MomError
 from pipeline.drive_store import DriveStore, select_audio
 from pipeline.status import now, sanitize, StatusReporter
-from pipeline.speech_quality import MIN_CHARS, assess_audio, assess_transcript, audio_report_from_ffmpeg
+from pipeline.speech_quality import (MIN_CHARS, assess_audio, assess_transcript,\n                                     audio_report_from_ffmpeg, quarantine_corrupt_segments)
 from pipeline import ai_understanding as ai_mod
 from pipeline.batch_processor import (
     _aggregate_batches,
@@ -158,7 +158,7 @@ def batch_audio_health(wav):
 
 
 def transcribe_batch(wav, index, hint):
-    """Primary Whisper -> quality gate -> fallback Whisper."""
+    """Primary Whisper -> segment quarantine -> whole-transcript gate -> fallback."""
     report, problems, warnings = batch_audio_health(wav)
     if problems:
         return None, [], {"status": "silent", "passed": False, "reason": " ".join(problems), "audio": report}
@@ -167,31 +167,77 @@ def transcribe_batch(wav, index, hint):
         models.append(("fallback", FALLBACK_MODEL))
     attempts = []
     best_data, best_segments, best_model, best_score = None, [], "", -1
+    best_quarantined = []
     for label, model in models:
         data = whisper_json(wav, WORK / f"transcript_{index:03d}_{label}", hint, model=model)
-        segments = ai_mod.segments_from_whisper(data)
+        raw_segments = ai_mod.segments_from_whisper(data)
+        segments, quarantined = quarantine_corrupt_segments(raw_segments)
         verdict = assess_transcript(segments, None)
         encoding_replacements = int(data.get("_encoding_replacements", 0) or 0)
         if encoding_replacements:
             verdict["passed"] = False
             verdict["problems"].insert(0, f"Whisper output contained {encoding_replacements} invalid UTF-8 sequence(s)")
-        metrics = verdict["metrics"]
-        # Retain the most informative attempt for a clearly labelled best-effort
-        # transcript even when every model fails the acceptance gate.
+
+        raw_chars = sum(len(str(s.get("text", ""))) for s in raw_segments)
+        accepted_chars = sum(len(str(s.get("text", ""))) for s in segments)
+        quarantined_duration = sum(max(0.0, float(s.get("end", 0)) - float(s.get("start", 0)))
+                                   for s in quarantined)
+        audio_duration = float(report.get("duration_seconds") or 0)
+        quarantined_time_share = quarantined_duration / audio_duration if audio_duration > 0 else 0.0
+        quarantined_text_share = (raw_chars - accepted_chars) / max(1, raw_chars)
+        if quarantined and (quarantined_time_share > 0.20 or quarantined_text_share > 0.40):
+            verdict["passed"] = False
+            verdict["problems"].append(
+                f"quarantined speech exceeds safety limits "
+                f"({quarantined_time_share:.0%} of audio time, {quarantined_text_share:.0%} of transcript text)"
+            )
+        metrics = dict(verdict["metrics"])
+        metrics.update({
+            "quarantined_segments": len(quarantined),
+            "quarantined_audio_share": round(quarantined_time_share, 4),
+            "quarantined_text_share": round(quarantined_text_share, 4)
+        })
         score = int(metrics.get("usable_characters", 0)) - 20 * int(metrics.get("invalid_characters", 0))
-        if score > best_score and segments:
-            best_data, best_segments, best_model, best_score = data, segments, model.name, score
-        attempts.append({"label": label, "model": model.name, "passed": verdict["passed"],
-                         "problems": verdict["problems"], "metrics": metrics,
-                         "invalid_utf8_replacements": encoding_replacements})
+        if score > best_score and raw_segments:
+            best_data, best_segments, best_model, best_score = data, raw_segments, model.name, score
+            best_quarantined = quarantined
+        attempts.append({
+            "label": label, "model": model.name, "passed": verdict["passed"],
+            "problems": verdict["problems"], "metrics": metrics,
+            "invalid_utf8_replacements": encoding_replacements
+        })
+        log(f"Transcript quality [{label} {model.name}]: " + json.dumps(attempts[-1]))
         if verdict["passed"]:
-            return data, segments, {"status": "ok", "passed": True, "model_used": model.name,
-                                    "attempts": attempts, "audio": report, "warnings": warnings}
+            # Only accepted segments proceed to translation, AI evidence and MoM.
+            rows = [
+                {"offsets": {"from": int(s["start"] * 1000), "to": int(s["end"] * 1000)},
+                 "text": s["text"]}
+                for s in segments
+            ]
+            if "transcription" in data:
+                data["transcription"] = rows
+            else:
+                data["segments"] = rows
+            if quarantined:
+                warnings = list(warnings) + [
+                    f"{len(quarantined)} suspected Whisper repetition segment(s) were quarantined for manual audio review."
+                ]
+            quality = {
+                "status": "ok", "passed": True, "model_used": model.name,
+                "attempts": attempts, "audio": report, "warnings": warnings,
+                "quarantined_segments": quarantined,
+                "metrics": metrics
+            }
+            return data, segments, quality
+
     no_text = all(a["metrics"]["usable_characters"] < MIN_CHARS for a in attempts)
     reasons = "; ".join(f'{a["model"]}: ' + ", ".join(a["problems"]) for a in attempts)
-    return best_data, best_segments, {"status": "silent" if no_text else "rejected", "passed": False,
-                      "model_used": best_model, "reason": reasons, "attempts": attempts,
-                      "audio": report, "warnings": warnings}
+    return best_data, best_segments, {
+        "status": "silent" if no_text else "rejected", "passed": False,
+        "model_used": best_model, "reason": reasons, "attempts": attempts,
+        "audio": report, "warnings": warnings,
+        "quarantined_segments": best_quarantined
+    }
 
 
 def empty_batch_ai(flag, index, start, end, batch_model):
