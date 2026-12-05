@@ -18,7 +18,7 @@ import process_meeting as pm  # noqa: E402
 from pipeline.errors import ERROR_NAMES, MomError  # noqa: E402
 from pipeline import parallel_batch as pbatch  # noqa: E402
 from pipeline.speech_quality import (  # noqa: E402
-    assess_audio, assess_transcript, audio_report_from_ffmpeg)
+    assess_audio, assess_transcript, audio_report_from_ffmpeg, quarantine_corrupt_segments)
 from test_pipeline import TRANSCRIPT, FakeStore, fake_llm  # noqa: E402
 
 TELUGU_WORDS = ("నమస్కారం ఈ రోజు సమావేశంలో రెన్యువల్ బ్యాక్‌లాగ్ గురించి మాట్లాడదాం పాలసీ కస్టమర్ రిపోర్ట్ "
@@ -109,6 +109,18 @@ class QualityGate(unittest.TestCase):
         verdict = assess_transcript(segs, audio_seconds=300)
         self.assertFalse(verdict["passed"])
         self.assertTrue(any("long transcript segment" in p for p in verdict["problems"]))
+
+    def test_isolated_whisper_loops_are_quarantined_without_rejecting_clean_speech(self):
+        segs = healthy_segments(60, seed=19)
+        segs[8] = {"start": 80.0, "end": 80.1, "text": "The mock call is saying that this scenario " + "to be the one " * 28}
+        segs[42] = {"start": 420.0, "end": 450.0, "text": "What is it that you need to do " * 14}
+        segs[50] = {"start": 500.0, "end": 540.0, "text": "I will tell you what is the name of the name " * 16}
+        accepted, quarantined = quarantine_corrupt_segments(segs)
+        self.assertEqual(len(quarantined), 3)
+        self.assertEqual(len(accepted), 57)
+        verdict = assess_transcript(accepted, audio_seconds=600)
+        self.assertTrue(verdict["passed"], verdict["problems"])
+        self.assertTrue(all(item["reason"] for item in quarantined))
 
     def test_run_of_duplicates_in_middle_of_good_text_fails(self):
         segs = healthy_segments(30)
@@ -344,6 +356,33 @@ class ParallelWhisperEncoding(unittest.TestCase):
         data = pbatch.whisper_json(Path("audio.wav"), Path("whisper_out"), "auto")
         self.assertEqual(data["_encoding_replacements"], 1)
         self.assertIn("\ufffd", data["transcription"][0]["text"])
+
+    def test_realistic_fallback_transcript_quarantines_only_looped_segments(self):
+        segments = healthy_segments(60, seed=23)
+        segments[10] = {"start": 100.0, "end": 100.1, "text": "The mock call is saying that this scenario " + "to be the one " * 28}
+        segments[43] = {"start": 430.0, "end": 460.0, "text": "What is it that you need to do " * 14}
+        segments[51] = {"start": 510.0, "end": 550.0, "text": "I will tell you what is the name " * 16}
+        data = {
+            "result": {"language": "en"},
+            "transcription": [
+                {"offsets": {"from": int(s["start"] * 1000), "to": int(s["end"] * 1000)}, "text": s["text"]}
+                for s in segments
+            ],
+            "_encoding_replacements": 0
+        }
+        pbatch.batch_audio_health = lambda wav: ({"duration_seconds": 600.0}, [], [])
+        pbatch.whisper_json = lambda wav, base, language, model=None: data
+        saved_log = pbatch.log
+        pbatch.log = lambda message: None
+        try:
+            cleaned, accepted, quality = pbatch.transcribe_batch(Path("audio.wav"), 1, "auto")
+        finally:
+            pbatch.log = saved_log
+        self.assertEqual(quality["status"], "ok")
+        self.assertEqual(len(quality["quarantined_segments"]), 3)
+        self.assertEqual(len(accepted), 57)
+        self.assertEqual(len(cleaned["transcription"]), 57)
+        self.assertTrue(assess_transcript(accepted, audio_seconds=600)["passed"])
 
     def test_invalid_utf8_primary_forces_clean_fallback_model(self):
         def whisper_data(segments, replacements=0):
