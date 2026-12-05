@@ -6,6 +6,7 @@ from pathlib import Path
 
 from processor.scripts.pipeline.drive_store import select_audio
 from processor.scripts.pipeline.r2_store import R2Store
+from processor.scripts.index_r2_artifacts import is_review_only_status
 
 WORKFLOWS = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 
@@ -35,6 +36,9 @@ class MemoryS3:
 
 
 class SeparationTests(unittest.TestCase):
+    def test_review_only_audio_result_is_not_sent_to_artifact_index_gateway(self):
+        self.assertTrue(is_review_only_status({"output_policy": "TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM"}))
+        self.assertFalse(is_review_only_status({"status": "COMPLETED"}))
     def test_drive_workflow_is_drive_only(self):
         text = (WORKFLOWS / "meeting-mom.yml").read_text()
         self.assertIn("types: [meeting-ready]", text)
