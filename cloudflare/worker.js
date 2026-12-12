@@ -533,7 +533,12 @@ export default {
     const meetingId = path.slice("/api/export/".length, -"/manifest".length).replace(/\/$/,"");
     const meeting = await env.DB.prepare("SELECT meeting_id,title,meeting_date,created_at,storage_kind,storage_prefix,owner_user_id FROM meeting_records WHERE meeting_id=? AND owner_user_id=? AND deleted_at IS NULL").bind(meetingId,user.user_id).first();
     if (!meeting) return json({error:"Meeting not found."},404);
-    if (meeting.storage_kind === "managed_r2") await syncR2ArtifactsForMeeting(env, meetingId, meeting);
+    if (meeting.storage_kind === "managed_r2" && meeting.storage_prefix) {
+      const statusObject = await env.BUCKET.get(meeting.storage_prefix + "PROCESSING_STATUS.json");
+      const processorStatus = statusObject ? await statusObject.json() : {};
+      const terminalStatus = String(processorStatus.status || processorStatus.stage || "").toUpperCase();
+      if (["COMPLETED", "PARTIAL", "FAILED"].includes(terminalStatus)) await syncR2ArtifactsForMeeting(env, meetingId, meeting);
+    }
     const artifacts = await env.DB.prepare("SELECT artifact_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,external_url,external_file_id,created_at FROM meeting_artifacts WHERE meeting_id=? AND owner_user_id=? ORDER BY created_at").bind(meetingId,user.user_id).all();
     return json({ok:true,manifest_version:1,meeting,artifacts:(artifacts.results||[]).map(a=>({...a,download_url:a.storage_kind==="managed_r2"?"/api/export-artifact/"+encodeURIComponent(a.artifact_id):null})),note:"Only artifacts listed here are included. External references remain in their original storage."});
    }
