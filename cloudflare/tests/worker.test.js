@@ -92,6 +92,28 @@ test("free-tier writes fail closed when account usage snapshots are missing", as
   assert.match(body.error,/paused to prevent paid usage/i);
 });
 
+test("guest multipart upload start persists a resumable R2 session", async () => {
+  const token="multipart-test-token-12345678901234567890";
+  const intent={id:"intent-large-1",state:"created",file_name:"long-meeting.webm",mime_type:"audio/webm",size_bytes:20*1024*1024,multipart_upload_id:null,multipart_parts_json:"[]"};
+  const share={token_hash:"test",expires_at:Date.now()+3600000,max_upload_bytes:2*1024*1024*1024,max_uses:1,used_count:0,disabled:0};
+  const DB={prepare(sql){return{bind(...args){return{
+    first:async()=>sql.includes("FROM share_links")?share:sql.includes("multipart_parts_json")?intent:sql.includes("SELECT multipart_upload_id")?{multipart_upload_id:intent.multipart_upload_id}:intent,
+    run:async()=>{if(sql.includes("SET multipart_upload_id"))intent.multipart_upload_id=args[0];}
+  }}}}};
+  let created=0;
+  const BUCKET={async createMultipartUpload(){created++;return{uploadId:"r2-multipart-1",async abort(){}}}};
+  const response=await worker.fetch(new Request("https://guest.example/api/multipart/intent-large-1/start",{
+    method:"POST",headers:{origin:"https://meeting-mom-v2-staging.kingramakrishna.workers.dev",authorization:"Bearer "+token}
+  }),{APP_MODE:"guest",DB,BUCKET});
+  assert.equal(response.status,200);
+  const body=await response.json();
+  assert.equal(body.multipart,true);
+  assert.equal(body.part_size,16*1024*1024);
+  assert.equal(body.uploaded_parts.length,0);
+  assert.equal(intent.multipart_upload_id,"r2-multipart-1");
+  assert.equal(created,1);
+});
+
 test("guest upload API responses carry CORS only for the portal origin", async () => {
   const DB = { prepare() { return { bind() { return this; }, async first() { return null; } }; } };
   const response = await worker.fetch(new Request("https://guest.example/api/upload-intent", {
