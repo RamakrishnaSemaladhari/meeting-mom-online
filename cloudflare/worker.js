@@ -233,26 +233,44 @@ $('resumeRecording').onclick=()=>{if(recorder?.state==='paused'){recorder.resume
 async function getRecordingChunks(id){const db=await openChunkDB();const chunks=await new Promise((resolve,reject)=>{const tx=db.transaction('chunks','readonly'),req=tx.objectStore('chunks').getAll();req.onsuccess=()=>resolve(req.result.filter(x=>x.recordingId===id).sort((a,b)=>a.id.localeCompare(b.id)).map(x=>x.blob));req.onerror=()=>reject(req.error)});db.close();return chunks}
 async function uploadRecordingToR2(blob,meeting){
  if(!blob?.size)throw new Error('No completed local recording is available.');
+ if(meeting?.serverMeetingId){$('onlineState').textContent='Already uploaded · Meeting ID '+meeting.serverMeetingId;return {meeting_id:meeting.serverMeetingId,already_queued:true};}
  const maxBytes=90*1024*1024;if(blob.size>maxBytes)throw new Error('Recording exceeds the current 90 MB upload limit. Keep the local file; a multipart upload upgrade is required for larger recordings.');
  const title=String(meeting?.title||$('recordingTitle').value||'Meeting recording').trim();
  const date=$('recordingDate').value||new Date().toISOString().slice(0,10);
  const extension=(blob.type||'').includes('mp4')?'mp4':'webm';
  const filename=(title.replace(/[^a-z0-9-_ ]/gi,'_').trim()||'meeting-recording')+'.'+extension;
- $('uploadRecording').disabled=true;$('onlineState').textContent='Creating secure upload session…';
- try{
+ const mime=blob.type||'audio/webm',sessionKey='mom_r2_upload_'+String(recordingId||'active');
+ const meta={title,date,start_time:meeting?.start?new Date(meeting.start).toTimeString().slice(0,5):'',end_time:new Date().toTimeString().slice(0,5),venue:meeting?.location||'',agenda:meeting?.description||'',meeting_type:meeting?.meetingType||$('recordingType').value||'General Discussion',source:'in_app_recorder'};
+ const createSession=async()=>{
   const share=await api('/api/share-links',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title,ttl_hours:24,max_upload_bytes:maxBytes})});
   const shareUrl=new URL(share.url,location.origin),token=decodeURIComponent(shareUrl.pathname.split('/').filter(Boolean).pop()||'');
   if(!token)throw new Error('Secure upload link did not contain an upload token.');
   const guest=shareUrl.origin;
-  const meta={title,date,start_time:meeting?.start?new Date(meeting.start).toTimeString().slice(0,5):'',end_time:new Date().toTimeString().slice(0,5),venue:meeting?.location||'',agenda:meeting?.description||'',meeting_type:meeting?.meetingType||$('recordingType').value||'General Discussion',source:'in_app_recorder'};
-  const ir=await fetch(guest+'/api/upload-intent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token,file_name:filename,mime_type:blob.type||'audio/webm',size:blob.size,metadata:meta})});
+  const ir=await fetch(guest+'/api/upload-intent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token,file_name:filename,mime_type:mime,size:blob.size,metadata:meta})});
   const intent=await ir.json();if(!ir.ok)throw new Error(intent.error||('Upload session failed: HTTP '+ir.status));
+  const saved={guest,token,upload_id:intent.upload_id,filename,size:blob.size,mime};
+  try{sessionStorage.setItem(sessionKey,JSON.stringify(saved))}catch(_){}
+  return {session:saved,intent};
+ };
+ $('uploadRecording').disabled=true;$('onlineState').textContent='Preparing secure upload…';
+ try{
+  let session=null,intent=null;
+  try{session=JSON.parse(sessionStorage.getItem(sessionKey)||'null')}catch(_){}
+  if(!session||session.filename!==filename||Number(session.size)!==blob.size||session.mime!==mime){
+   const created=await createSession();session=created.session;intent=created.intent;
+  }else{
+   const ir=await fetch(session.guest+'/api/upload-intent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:session.token,file_name:filename,mime_type:mime,size:blob.size,metadata:meta})});
+   intent=await ir.json();
+   if(ir.status===410){const created=await createSession();session=created.session;intent=created.intent;}
+   else if(!ir.ok)throw new Error(intent.error||('Upload session failed: HTTP '+ir.status));
+  }
   $('onlineState').textContent='Uploading recording to private storage…';
   if(!intent.already_uploaded){
-   await new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();xhr.open('PUT',new URL(intent.upload_url,guest).toString());xhr.setRequestHeader('authorization','Bearer '+token);xhr.setRequestHeader('content-type',blob.type||'application/octet-stream');xhr.upload.onprogress=e=>{if(e.lengthComputable)$('onlineState').textContent='Uploading to private storage · '+Math.round(e.loaded/e.total*100)+'%'};xhr.onload=()=>xhr.status>=200&&xhr.status<300?resolve():reject(new Error('R2 upload failed: HTTP '+xhr.status));xhr.onerror=()=>reject(new Error('Network error while uploading. The local copy is retained.'));xhr.send(blob)});
+   await new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();xhr.open('PUT',new URL(intent.upload_url,session.guest).toString());xhr.setRequestHeader('authorization','Bearer '+session.token);xhr.setRequestHeader('content-type',mime);xhr.upload.onprogress=e=>{if(e.lengthComputable)$('onlineState').textContent='Uploading to private storage · '+Math.round(e.loaded/e.total*100)+'%'};xhr.onload=()=>xhr.status>=200&&xhr.status<300?resolve():reject(new Error('R2 upload failed: HTTP '+xhr.status));xhr.onerror=()=>reject(new Error('Network error while uploading. The local copy is retained.'));xhr.send(blob)});
   }
   $('onlineState').textContent='Verifying upload and starting GitHub Actions…';
-  const cr=await fetch(guest+'/api/complete/'+encodeURIComponent(intent.upload_id),{method:'POST',headers:{authorization:'Bearer '+token}});const done=await cr.json();if(!cr.ok)throw new Error(done.error||done.code||('Processing dispatch failed: HTTP '+cr.status));
+  const cr=await fetch(session.guest+'/api/complete/'+encodeURIComponent(intent.upload_id),{method:'POST',headers:{authorization:'Bearer '+session.token}});const done=await cr.json();if(!cr.ok)throw new Error(done.error||done.code||('Processing dispatch failed: HTTP '+cr.status));
+  try{sessionStorage.removeItem(sessionKey)}catch(_){}
   $('onlineState').textContent='Uploaded · GitHub processing queued · Meeting ID '+done.meeting_id;
   $('recordingHint').textContent='The original recording remains saved locally and has been registered in private R2 storage. Track the processing result in Meetings.';
   if(meeting){meeting.serverMeetingId=done.meeting_id;meeting.status='uploaded';save()}
