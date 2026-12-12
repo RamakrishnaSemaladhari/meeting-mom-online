@@ -15,7 +15,7 @@ function corsJson(request, env, data, status = 200) {
   return new Response(response.body, { status: response.status, headers });
 }
 
-const html = (body, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" } });
+const html = (body, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' https://meeting-mom-v2-upload.kingramakrishna.workers.dev; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" } });
 const enc = new TextEncoder();
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 async function sha(value) { return b64url(await crypto.subtle.digest("SHA-256", enc.encode(value))); }
