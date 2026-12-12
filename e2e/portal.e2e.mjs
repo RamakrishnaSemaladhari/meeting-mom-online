@@ -30,7 +30,7 @@ async function openPortal(viewport = { width: 1280, height: 900 }, options = {})
   calls.length = 0;
   await page.route(ORIGIN + "/**", r => {
     const u = new URL(r.request().url()), m = r.request().method();
-    const pathname = pathname.startsWith("/mom/") ? pathname.slice(4) : pathname;
+    const pathname = u.pathname.startsWith("/mom/") ? u.pathname.slice(4) : u.pathname;
     if (u.pathname === "/mom") return r.fulfill({ status: 200, contentType: "text/html", body: HTML });
     if (pathname === "/favicon.ico" || pathname === "/apple-touch-icon.png") return r.fulfill({ status: 204, body: "" });
     if (!pathname.startsWith("/api/")) return r.fulfill({ status: 204, body: "" });
