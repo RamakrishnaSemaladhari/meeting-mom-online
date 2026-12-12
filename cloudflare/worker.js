@@ -248,7 +248,7 @@ async function restoreLatestLocalRecording(){
 async function uploadRecordingToR2(blob,meeting){
  if(!blob?.size)throw new Error('No completed local recording is available.');
  if(meeting?.serverMeetingId){$('onlineState').textContent='Already uploaded · Meeting ID '+meeting.serverMeetingId;return {meeting_id:meeting.serverMeetingId,already_queued:true};}
- const maxBytes=90*1024*1024;if(blob.size>maxBytes)throw new Error('Recording exceeds the current 90 MB upload limit. Keep the local file; a multipart upload upgrade is required for larger recordings.');
+ const maxBytes=2*1024*1024*1024;if(blob.size>maxBytes)throw new Error('Recording exceeds the current 2 GB per-file limit. The local copy is retained; contact the administrator to raise the configured cap.');
  const title=String(meeting?.title||$('recordingTitle').value||'Meeting recording').trim();
  const date=$('recordingDate').value||new Date().toISOString().slice(0,10);
  const extension=(blob.type||'').includes('mp4')?'mp4':'webm';
@@ -280,7 +280,25 @@ async function uploadRecordingToR2(blob,meeting){
   }
   $('onlineState').textContent='Uploading recording to private storage…';
   if(!intent.already_uploaded){
-   await new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();xhr.open('PUT',new URL(intent.upload_url,session.guest).toString());xhr.setRequestHeader('authorization','Bearer '+session.token);xhr.setRequestHeader('content-type',mime);xhr.upload.onprogress=e=>{if(e.lengthComputable)$('onlineState').textContent='Uploading to private storage · '+Math.round(e.loaded/e.total*100)+'%'};xhr.onload=()=>xhr.status>=200&&xhr.status<300?resolve():reject(new Error('R2 upload failed: HTTP '+xhr.status));xhr.onerror=()=>reject(new Error('Network error while uploading. The local copy is retained.'));xhr.send(blob)});
+   if(blob.size>8*1024*1024){
+    const sr=await fetch(session.guest+'/api/multipart/'+encodeURIComponent(intent.upload_id)+'/start',{method:'POST',headers:{authorization:'Bearer '+session.token}}),started=await sr.json();
+    if(!sr.ok)throw new Error(started.error||('Could not start resumable upload: HTTP '+sr.status));
+    if(!started.already_uploaded){
+     const partSize=started.part_size||16*1024*1024,doneParts=new Set((started.uploaded_parts||[]).map(p=>p.partNumber));
+     for(let offset=0,part=1;offset<blob.size;offset+=partSize,part++){
+      const end=Math.min(blob.size,offset+partSize);if(doneParts.has(part))continue;
+      $('onlineState').textContent='Uploading recording · '+Math.round(Math.min(blob.size,offset)/blob.size*100)+'% · part '+part;
+      const pr=await fetch(session.guest+'/api/multipart/'+encodeURIComponent(intent.upload_id)+'/'+part,{method:'PUT',headers:{authorization:'Bearer '+session.token,'content-type':'application/octet-stream'},body:blob.slice(offset,end)});
+      const partResult=await pr.json();if(!pr.ok)throw new Error(partResult.error||('Upload part '+part+' failed: HTTP '+pr.status));
+      try{sessionStorage.setItem(sessionKey,JSON.stringify({...session,uploaded_parts:part}))}catch(_){}
+     }
+     $('onlineState').textContent='Finalising resumable upload…';
+     const fr=await fetch(session.guest+'/api/multipart/'+encodeURIComponent(intent.upload_id)+'/complete',{method:'POST',headers:{authorization:'Bearer '+session.token}});
+     const finished=await fr.json();if(!fr.ok)throw new Error(finished.error||('Could not complete multipart upload: HTTP '+fr.status));
+    }
+   }else{
+    await new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();xhr.open('PUT',new URL(intent.upload_url,session.guest).toString());xhr.setRequestHeader('authorization','Bearer '+session.token);xhr.setRequestHeader('content-type',mime);xhr.upload.onprogress=e=>{if(e.lengthComputable)$('onlineState').textContent='Uploading to private storage · '+Math.round(e.loaded/e.total*100)+'%'};xhr.onload=()=>xhr.status>=200&&xhr.status<300?resolve():reject(new Error('R2 upload failed: HTTP '+xhr.status));xhr.onerror=()=>reject(new Error('Network error while uploading. The local copy is retained.'));xhr.send(blob)});
+   }
   }
   $('onlineState').textContent='Verifying upload and starting GitHub Actions…';
   const cr=await fetch(session.guest+'/api/complete/'+encodeURIComponent(intent.upload_id),{method:'POST',headers:{authorization:'Bearer '+session.token}});const done=await cr.json();if(!cr.ok)throw new Error(done.error||done.code||('Processing dispatch failed: HTTP '+cr.status));
@@ -729,7 +747,7 @@ export default {
     return corsJson(request, env, {ok:true,upload_id:id,upload_url:"/api/upload/"+id});
    }
    if (request.method === "POST" && path.startsWith("/api/multipart/") && path.endsWith("/start")) {
-    const id=path.slice("/api/multipart/".length,-"/start".length).replace(/\/$/,""),token=(request.headers.get("authorization")||"").replace(/^Bearer\\s+/i,""),hash=await sha(token);
+    const id=path.slice("/api/multipart/".length,-"/start".length).replace(/\/$/,""),token=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""),hash=await sha(token);
     const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     if(!row||!await validateShare(env,token))return corsJson(request,env,{error:"Upload authorization expired or invalid."},403);
     if(row.state==="uploaded"||row.state==="queued"||isDispatching(row.state))return corsJson(request,env,{ok:true,already_uploaded:true});
@@ -747,7 +765,7 @@ export default {
     return corsJson(request,env,{ok:true,multipart:true,upload_id:id,part_size:16*1024*1024,uploaded_parts:JSON.parse(latest?.multipart_parts_json||"[]")});
    }
    if (request.method === "PUT" && path.startsWith("/api/multipart/")) {
-    const bits=path.slice("/api/multipart/".length).split("/"),id=bits[0],partNumber=Number(bits[1]),token=(request.headers.get("authorization")||"").replace(/^Bearer\\s+/i,""),hash=await sha(token);
+    const bits=path.slice("/api/multipart/".length).split("/"),id=bits[0],partNumber=Number(bits[1]),token=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""),hash=await sha(token);
     if(!id||!Number.isInteger(partNumber)||partNumber<1||partNumber>10000)return corsJson(request,env,{error:"Invalid multipart upload part."},400);
     const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     if(!row||row.state!=="created"||!row.multipart_upload_id||!await validateShare(env,token))return corsJson(request,env,{error:"Multipart upload authorization expired or invalid."},403);
@@ -761,7 +779,7 @@ export default {
     return corsJson(request,env,{ok:true,part_number:partNumber,etag:result.etag,uploaded_parts:parts.length,total_parts:totalParts});
    }
    if (request.method === "POST" && path.startsWith("/api/multipart/") && path.endsWith("/complete")) {
-    const id=path.slice("/api/multipart/".length,-"/complete".length).replace(/\/$/,""),token=(request.headers.get("authorization")||"").replace(/^Bearer\\s+/i,""),hash=await sha(token);
+    const id=path.slice("/api/multipart/".length,-"/complete".length).replace(/\/$/,""),token=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""),hash=await sha(token);
     const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     if(!row)return corsJson(request,env,{error:"Multipart upload intent not found."},403);
     if(row.state==="uploaded")return corsJson(request,env,{ok:true,uploaded:true,already_uploaded:true});
