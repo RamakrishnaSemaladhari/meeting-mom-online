@@ -2,7 +2,7 @@
 
 ## Public portal address
 
-The user-facing public landing page is served by the existing `fivecheckmate` website Worker at **https://5checkmate.com/mom**. It presents three links: Terms & Conditions, IT / Other Requirements, and Open Application. The Open Application link launches the separate authenticated Meeting MoM UI at **https://meeting-mom-v2-staging.kingramakrishna.workers.dev/app**. The public landing page does not require Cloudflare Access; authentication is required only when entering the application.
+The user-facing public landing page is served by the existing `fivecheckmate` website Worker at **https://5checkmate.com/mom**. It presents three links: Terms & Conditions, IT / Other Requirements, and Open Application. The Open Application link launches the separate authenticated Meeting MoM UI at **https://meeting-mom-v2-staging.kingramakrishna.workers.dev/app**. The public landing page does not require Cloudflare Access; authentication is required only when entering the application. The public landing and information pages are served by the `fivecheckmate` website Worker: `/mom` (three primary links), `/mom/terms`, and `/mom/requirements`. The landing page links to the application at `/app`; it does not redirect the landing-page URL itself.
 
 ## Product flow
 
