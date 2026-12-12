@@ -4,8 +4,8 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), { status
 function corsJson(request, env, data, status = 200) {
   const response = json(data, status);
   const origin = request.headers.get("origin");
-  const allowed = env.PORTAL_ORIGIN || "https://5checkmate.com";
-  if (env.APP_MODE !== "guest" || origin !== allowed) return response;
+  const allowedOrigins = [env.PORTAL_ORIGIN, "https://5checkmate.com"].filter(Boolean);
+  if (env.APP_MODE !== "guest" || !allowedOrigins.includes(origin)) return response;
   const headers = new Headers(response.headers);
   headers.set("access-control-allow-origin", origin);
   headers.set("access-control-allow-methods", "GET, POST, PUT, OPTIONS");
@@ -441,8 +441,9 @@ export default {
   const guestRoute = path === "/health" || path.startsWith("/share/") || path.startsWith("/track/") || path === "/api/guest-status" || path === "/api/guest-download" || path === "/api/upload-intent" || path.startsWith("/api/upload/") || path.startsWith("/api/multipart/") || path.startsWith("/api/complete/") || path === "/internal/quota-reserve" || path === "/internal/index-artifacts";
   if (env.APP_MODE === "guest" && !guestRoute) return json({error:"Not found"},404);
   if (env.APP_MODE === "portal" && guestRoute) return json({error:"Not found"},404);
-  const portalOrigin = env.PORTAL_ORIGIN || "https://5checkmate.com";
-  if (request.method === "OPTIONS" && guestRoute && request.headers.get("origin") === portalOrigin) return new Response(null,{status:204,headers:{"access-control-allow-origin":portalOrigin,"access-control-allow-methods":"GET, POST, PUT, OPTIONS","access-control-allow-headers":"authorization, content-type","access-control-max-age":"600","vary":"Origin"}});
+  const portalOrigins = [env.PORTAL_ORIGIN, "https://5checkmate.com"].filter(Boolean);
+  const requestOrigin = request.headers.get("origin");
+  if (request.method === "OPTIONS" && guestRoute && portalOrigins.includes(requestOrigin)) return new Response(null,{status:204,headers:{"access-control-allow-origin":requestOrigin,"access-control-allow-methods":"GET, POST, PUT, OPTIONS","access-control-allow-headers":"authorization, content-type","access-control-max-age":"600","vary":"Origin"}});
   try {
    if (request.method === "GET" && path === "/health") return json({ok:true,service:"meeting-mom-r2-gateway",storage:"r2"});
    if (request.method === "GET" && (rawPath === "/mom" || rawPath === "/mom/")) return appPage();
