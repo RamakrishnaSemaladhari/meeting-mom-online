@@ -642,7 +642,7 @@ export default {
     const token=path.slice(7);
     const row=await env.DB.prepare("SELECT meeting_id FROM upload_intents WHERE token_hash=?").bind(await sha(token)).first();
     if(!row) return html(page("Tracking link unavailable","<h1>Tracking link unavailable</h1><p>This tracking link is invalid.</p>"),404);
-    return html(guestTrackingPage(token));
+    return guestTrackingPage(token);
    }
    if (request.method === "GET" && path === "/api/guest-download") {
     const token=String(url.searchParams.get("token")||""),key=String(url.searchParams.get("key")||"");
