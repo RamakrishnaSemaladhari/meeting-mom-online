@@ -221,7 +221,7 @@ jobs:
           cache: pip
           cache-dependency-path: processor/requirements.txt
       - run: pip install -r processor/requirements.txt
-      - name: Index R2 meeting artifacts for user export
+      - name: Verify terminal status and persisted R2 outputs (portal indexes on authenticated read)
         run: python processor/scripts/index_r2_artifacts.py
 
   record-failure:
