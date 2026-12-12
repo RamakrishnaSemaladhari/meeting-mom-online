@@ -40,10 +40,13 @@ def main():
                 continue
             if relative in {"PROCESSING_STATUS.json", "meeting_metadata.json"}:
                 continue
-            if review_only and relative.split("/")[-1] not in {
-                "REVIEW ONLY - Timestamped Transcript.txt",
-                "PROCESSING QUALITY SUMMARY.txt",
-            }:
+            if review_only and (
+                not relative.startswith("TRANSCRIPT/")
+                or relative.split("/")[-1] not in {
+                    "REVIEW ONLY - Timestamped Transcript.txt",
+                    "PROCESSING QUALITY SUMMARY.txt",
+                }
+            ):
                 continue
             items.append({"object_key": key, "byte_size": int(obj.get("Size", 0))})
         token = page.get("NextContinuationToken")
