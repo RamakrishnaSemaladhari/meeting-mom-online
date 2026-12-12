@@ -531,7 +531,7 @@ export default {
    if (request.method === "GET" && path.startsWith("/api/export/") && path.endsWith("/manifest")) {
     let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
     const meetingId = path.slice("/api/export/".length, -"/manifest".length).replace(/\/$/,"");
-    const meeting = await env.DB.prepare("SELECT meeting_id,title,meeting_date,created_at,storage_kind FROM meeting_records WHERE meeting_id=? AND owner_user_id=? AND deleted_at IS NULL").bind(meetingId,user.user_id).first();
+    const meeting = await env.DB.prepare("SELECT meeting_id,title,meeting_date,created_at,storage_kind,storage_prefix,owner_user_id FROM meeting_records WHERE meeting_id=? AND owner_user_id=? AND deleted_at IS NULL").bind(meetingId,user.user_id).first();
     if (!meeting) return json({error:"Meeting not found."},404);
     if (meeting.storage_kind === "managed_r2") await syncR2ArtifactsForMeeting(env, meetingId, meeting);
     const artifacts = await env.DB.prepare("SELECT artifact_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,external_url,external_file_id,created_at FROM meeting_artifacts WHERE meeting_id=? AND owner_user_id=? ORDER BY created_at").bind(meetingId,user.user_id).all();
