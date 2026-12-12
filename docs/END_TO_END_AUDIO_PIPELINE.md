@@ -2,7 +2,7 @@
 
 ## Public portal address
 
-The user-facing Meeting MoM portal is served at **https://5checkmate.com/mom**. The `/mom` path is routed to the authenticated portal Worker; portal API requests and calendar OAuth callbacks retain the `/mom` prefix. The `workers.dev` hostnames are infrastructure endpoints, not staff-facing UI links.
+The user-facing public landing page is served by the existing `fivecheckmate` website Worker at **https://5checkmate.com/mom**. It presents three links: Terms & Conditions, IT / Other Requirements, and Open Application. The Open Application link launches the separate authenticated Meeting MoM UI at **https://meeting-mom-v2-staging.kingramakrishna.workers.dev/app**. The public landing page does not require Cloudflare Access; authentication is required only when entering the application.
 
 ## Product flow
 
@@ -70,7 +70,7 @@ Intermediate BATCHES/ objects and edit-history backups are not exposed as user a
 - APP_MODE=guest
 - Same D1 and R2 bindings
 - GITHUB_REPOSITORY and GITHUB_TOKEN as above
-- PORTAL_ORIGIN=https://5checkmate.com
+- PORTAL_ORIGIN=https://meeting-mom-v2-staging.kingramakrishna.workers.dev (authenticated app origin; the guest upload Worker also permits the public landing origin https://5checkmate.com)
 - PROCESSOR_TOKEN remains reserved for authenticated internal processor endpoints; the browser never receives it
 
 ### GitHub Actions repository configuration
