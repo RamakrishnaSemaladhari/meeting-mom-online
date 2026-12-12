@@ -45,8 +45,8 @@ test("custom /mom portal inline script compiles and prefixes API requests", asyn
   const res = await worker.fetch(new Request("https://5checkmate.com/mom"), { ACCESS_TEAM_DOMAIN: "t.example", ACCESS_AUD: "aud" }, { waitUntil() {} });
   assert.equal(res.status, 200);
   const html = await res.text();
-  const scripts = [...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/g)].map(m => m[1]);
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
   assert.equal(scripts.length, 1);
-  assert.match(scripts[0], /location\.pathname==='/mom'/);
+  assert.ok(scripts[0].includes("location.pathname==='/mom'"));
   assert.doesNotThrow(() => new vm.Script(scripts[0], { filename: "mom-route-inline.js" }));
 });
