@@ -407,7 +407,8 @@ export default {
   const guestRoute = path === "/health" || path.startsWith("/share/") || path.startsWith("/track/") || path === "/api/guest-status" || path === "/api/guest-download" || path === "/api/upload-intent" || path.startsWith("/api/upload/") || path.startsWith("/api/complete/") || path === "/internal/quota-reserve" || path === "/internal/index-artifacts";
   if (env.APP_MODE === "guest" && !guestRoute) return json({error:"Not found"},404);
   if (env.APP_MODE === "portal" && guestRoute) return json({error:"Not found"},404);
-  const portalOrigin = env.PORTAL_ORIGIN || "https://meeting-mom-v2-staging.kingramakrishna.workers.dev";\n  if (request.method === "OPTIONS" && guestRoute && request.headers.get("origin") === portalOrigin) return new Response(null,{status:204,headers:{"access-control-allow-origin":portalOrigin,"access-control-allow-methods":"GET, POST, PUT, OPTIONS","access-control-allow-headers":"authorization, content-type","access-control-max-age":"600","vary":"Origin"}});
+  const portalOrigin = env.PORTAL_ORIGIN || "https://meeting-mom-v2-staging.kingramakrishna.workers.dev";
+  if (request.method === "OPTIONS" && guestRoute && request.headers.get("origin") === portalOrigin) return new Response(null,{status:204,headers:{"access-control-allow-origin":portalOrigin,"access-control-allow-methods":"GET, POST, PUT, OPTIONS","access-control-allow-headers":"authorization, content-type","access-control-max-age":"600","vary":"Origin"}});
   try {
    if (request.method === "GET" && path === "/health") return json({ok:true,service:"meeting-mom-r2-gateway",storage:"r2"});
    if (request.method === "GET" && path === "/app") return appPage();
