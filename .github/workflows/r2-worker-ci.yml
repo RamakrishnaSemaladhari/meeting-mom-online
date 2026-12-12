@@ -38,5 +38,6 @@ jobs:
       - run: pip install -r processor/requirements.txt
       - run: python -m unittest processor.tests.test_r2_store -v
       - run: node --experimental-default-type=module --test cloudflare/tests/worker.test.js
+      - run: node --experimental-default-type=module --test cloudflare/tests/portal-script.test.js
       - run: node --experimental-default-type=module --test cloudflare/tests/completion.test.js
       - run: node --input-type=module --check < cloudflare/worker.js
