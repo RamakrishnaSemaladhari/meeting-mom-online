@@ -4,8 +4,9 @@ The shared-upload Worker and D1 schema are in this directory. Follow [the R2 mig
 
 ## V2 account portal
 
-- **Staff-facing UI:** https://5checkmate.com/mom. Cloudflare routes `5checkmate.com/mom*` to `meeting-mom-v2-staging`; the existing site-wide route remains unchanged for other paths. Do not give staff the `workers.dev` service URLs as the application link.
-- The guest upload Worker allows browser-origin requests only from `https://5checkmate.com`.
+- **Public landing page:** https://5checkmate.com/mom is served by the existing `fivecheckmate` website Worker. Preserve its three links: Terms & Conditions, IT / Other Requirements, and Open Application.
+- **Authenticated application:** the landing page's Open Application link points to https://meeting-mom-v2-staging.kingramakrishna.workers.dev/app. Cloudflare Access authentication belongs on this application entry, not on the public landing page.
+- The guest upload Worker allows the authenticated app origin and the public landing origin.
 
 - The deployment is split: `meeting-mom-v2-staging` is the authenticated portal Worker; `meeting-mom-v2-upload` is the public guest-upload Worker. The portal points share links to the guest Worker. Keep both `workers.dev` hostnames disabled until secrets and Access are configured.
 - Set Worker variables `ACCESS_TEAM_DOMAIN` (team domain host, without scheme) and `ACCESS_AUD` (the Access application audience tag).
