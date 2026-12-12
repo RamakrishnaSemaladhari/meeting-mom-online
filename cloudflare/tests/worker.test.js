@@ -92,6 +92,17 @@ test("free-tier writes fail closed when account usage snapshots are missing", as
   assert.match(body.error,/paused to prevent paid usage/i);
 });
 
+test("guest upload API responses carry CORS only for the portal origin", async () => {
+  const DB = { prepare() { return { bind() { return this; }, async first() { return null; } }; } };
+  const response = await worker.fetch(new Request("https://guest.example/api/upload-intent", {
+    method:"POST",
+    headers:{origin:"https://meeting-mom-v2-staging.kingramakrishna.workers.dev","content-type":"application/json"},
+    body:JSON.stringify({token:"invalid",file_name:"meeting.wav",mime_type:"audio/wav",size:10})
+  }), { APP_MODE:"guest", DB });
+  assert.equal(response.status,410);
+  assert.equal(response.headers.get("access-control-allow-origin"),"https://meeting-mom-v2-staging.kingramakrishna.workers.dev");
+});
+
 test("portal worker does not expose public guest upload routes", async () => {
   const response = await worker.fetch(new Request("https://mom.example/share/token"), { APP_MODE:"portal" });
   assert.equal(response.status,404);
