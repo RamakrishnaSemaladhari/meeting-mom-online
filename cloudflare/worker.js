@@ -1,6 +1,19 @@
 import { verifyAccessAssertion, createApplicationSession, requireApplicationUser, revokeApplicationSession } from "./auth.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
-const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
+const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });\nfunction corsJson(request, env, data, status = 200) {
+  const response = json(data, status);
+  const origin = request.headers.get("origin");
+  const allowed = env.PORTAL_ORIGIN || "https://meeting-mom-v2-staging.kingramakrishna.workers.dev";
+  if (env.APP_MODE !== "guest" || origin !== allowed) return response;
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", origin);
+  headers.set("access-control-allow-methods", "GET, POST, PUT, OPTIONS");
+  headers.set("access-control-allow-headers", "authorization, content-type");
+  headers.set("access-control-max-age", "600");
+  headers.set("vary", "Origin");
+  return new Response(response.body, { status: response.status, headers });
+}
+
 const html = (body, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" } });
 const enc = new TextEncoder();
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
@@ -374,7 +387,7 @@ export default {
   const url = new URL(request.url), path = url.pathname;
   const guestRoute = path === "/health" || path.startsWith("/share/") || path.startsWith("/track/") || path === "/api/guest-status" || path === "/api/guest-download" || path === "/api/upload-intent" || path.startsWith("/api/upload/") || path.startsWith("/api/complete/") || path === "/internal/quota-reserve" || path === "/internal/index-artifacts";
   if (env.APP_MODE === "guest" && !guestRoute) return json({error:"Not found"},404);
-  if (env.APP_MODE === "portal" && guestRoute) return json({error:"Not found"},404);
+  if (env.APP_MODE === "portal" && guestRoute) return json({error:"Not found"},404);\n  const portalOrigin = env.PORTAL_ORIGIN || "https://meeting-mom-v2-staging.kingramakrishna.workers.dev";\n  if (request.method === "OPTIONS" && guestRoute && request.headers.get("origin") === portalOrigin) return new Response(null,{status:204,headers:{"access-control-allow-origin":portalOrigin,"access-control-allow-methods":"GET, POST, PUT, OPTIONS","access-control-allow-headers":"authorization, content-type","access-control-max-age":"600","vary":"Origin"}});
   try {
    if (request.method === "GET" && path === "/health") return json({ok:true,service:"meeting-mom-r2-gateway",storage:"r2"});
    if (request.method === "GET" && path === "/app") return appPage();
@@ -639,63 +652,63 @@ export default {
    }
    if (request.method === "POST" && path === "/api/upload-intent") {
     const body = await request.json(), token = String(body.token||""), valid = await validateShare(env,token);
-    if (!valid) return json({error:"This upload link is invalid, expired or already used."},410);
+    if (!valid) return corsJson(request, env, {error:"This upload link is invalid, expired or already used."},410);
     const size = Number(body.size)||0;
-    if (size <= 0 || size > valid.max_upload_bytes) return json({error:"File size is empty or exceeds this link's upload limit."},413);
+    if (size <= 0 || size > valid.max_upload_bytes) return corsJson(request, env, {error:"File size is empty or exceeds this link's upload limit."},413);
     const mime = String(body.mime_type||"").toLowerCase();
     const name = safeName(body.file_name);
-    if (!(mime.startsWith("audio/") || /\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name))) return json({error:"Please select an audio recording."},415);
+    if (!(mime.startsWith("audio/") || /\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name))) return corsJson(request, env, {error:"Please select an audio recording."},415);
     const tokenHash = await sha(token);
     const prior = await env.DB.prepare("SELECT id, state, file_name, mime_type, size_bytes FROM upload_intents WHERE token_hash=?").bind(tokenHash).first();
     if (prior) {
       if (prior.file_name === name && prior.mime_type === mime && Number(prior.size_bytes) === size) {
-        if (prior.state === "created") return json({ok:true,upload_id:prior.id,upload_url:"/api/upload/"+prior.id,reused:true});
-        if (prior.state === "uploaded" || prior.state === "queued" || isDispatching(prior.state)) return json({ok:true,upload_id:prior.id,upload_url:"/api/upload/"+prior.id,already_uploaded:true,reused:true});
+        if (prior.state === "created") return corsJson(request, env, {ok:true,upload_id:prior.id,upload_url:"/api/upload/"+prior.id,reused:true});
+        if (prior.state === "uploaded" || prior.state === "queued" || isDispatching(prior.state)) return corsJson(request, env, {ok:true,upload_id:prior.id,upload_url:"/api/upload/"+prior.id,already_uploaded:true,reused:true});
       }
-      return json({error:"This one-use upload link already has a different or completed upload attempt.",code:"UPLOAD_INTENT_ALREADY_EXISTS"},409);
+      return corsJson(request, env, {error:"This one-use upload link already has a different or completed upload attempt.",code:"UPLOAD_INTENT_ALREADY_EXISTS"},409);
     }
-    const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:size,d1Bytes:8192,d1Reason:"meeting upload intent"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:size,d1Bytes:8192,d1Reason:"meeting upload intent"}); if(!q.ok)return corsJson(request, env, {error:q.message,code:q.code},q.status);
     const id = crypto.randomUUID(), meetingId = new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z")+"_"+crypto.randomUUID().slice(0,8);
     const prefix = "meetings/"+meetingId+"/", key = prefix+"AUDIO/"+name;
     const metadata = {...(body.metadata||{}),meeting_id:meetingId,title:cleanTitle(body.metadata?.title),created_at:new Date().toISOString(),language_mode:"auto"};
     const shareOwner=await env.DB.prepare("SELECT owner_user_id FROM share_links WHERE token_hash=?").bind(await sha(token)).first();
     await env.DB.prepare("INSERT INTO upload_intents (id, token_hash, meeting_id, object_key, prefix, file_name, mime_type, size_bytes, metadata_json, created_at, state, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', ?)").bind(id,await sha(token),meetingId,key,prefix,name,mime,size,JSON.stringify(metadata),Date.now(),shareOwner?.owner_user_id||null).run();
     await env.DB.prepare("INSERT INTO quota_object_reservations(object_key,meeting_id,reserved_bytes,created_at,state) VALUES(?,?,?,?, 'reserved')").bind(key,meetingId,size,Date.now()).run();
-    return json({ok:true,upload_id:id,upload_url:"/api/upload/"+id});
+    return corsJson(request, env, {ok:true,upload_id:id,upload_url:"/api/upload/"+id});
    }
    if (request.method === "PUT" && path.startsWith("/api/upload/")) {
     const id = path.slice("/api/upload/".length), token = (request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash = await sha(token);
     const row = await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     const valid = await validateShare(env,token);
-    if (!row || row.state !== "created" || !valid) return json({error:"Upload authorization expired or invalid."},403);
-    const q=await freeTierGate(env,{workerRequest:true,classA:1}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    if (!row || row.state !== "created" || !valid) return corsJson(request, env, {error:"Upload authorization expired or invalid."},403);
+    const q=await freeTierGate(env,{workerRequest:true,classA:1}); if(!q.ok)return corsJson(request, env, {error:q.message,code:q.code},q.status);
     const type = request.headers.get("content-type") || row.mime_type;
-    if (Number(request.headers.get("content-length")||row.size_bytes) !== row.size_bytes) return json({error:"Upload size does not match the declared size."},400);
+    if (Number(request.headers.get("content-length")||row.size_bytes) !== row.size_bytes) return corsJson(request, env, {error:"Upload size does not match the declared size."},400);
     await env.BUCKET.put(row.object_key,request.body,{httpMetadata:{contentType:type},customMetadata:{meeting_id:row.meeting_id,upload_intent_id:id}});
     await env.DB.prepare("UPDATE upload_intents SET state='uploaded' WHERE id=?").bind(id).run();
-    return json({ok:true,uploaded:true});
+    return corsJson(request, env, {ok:true,uploaded:true});
    }
    if (request.method === "POST" && path.startsWith("/api/complete/")) {
     const id=path.slice(14), token=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash=await sha(token);
     const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
-    if(!row) return json({error:"Upload intent not found for this authorization."},403);
+    if(!row) return corsJson(request, env, {error:"Upload intent not found for this authorization."},403);
     const accepted = row.state==="queued" || isDispatching(row.state);
-    if(!accepted && (row.state!=="uploaded" || !await validateShare(env,token))) return json({error:"Upload is incomplete or the link is no longer valid."},403);
+    if(!accepted && (row.state!=="uploaded" || !await validateShare(env,token))) return corsJson(request, env, {error:"Upload is incomplete or the link is no longer valid."},403);
     // Already dispatched: never reset status, recount the share link or dispatch twice.
-    if(row.state==="queued") return json({ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id,already_queued:true});
-    const q=await freeTierGate(env,{workerRequest:true,classA:2,classB:1,d1Bytes:8192,d1Reason:"meeting completion"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    if(row.state==="queued") return corsJson(request, env, {ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id,already_queued:true});
+    const q=await freeTierGate(env,{workerRequest:true,classA:2,classB:1,d1Bytes:8192,d1Reason:"meeting completion"}); if(!q.ok)return corsJson(request, env, {error:q.message,code:q.code},q.status);
     const obj=await env.BUCKET.head(row.object_key);
-    if(!obj || obj.size!==row.size_bytes) return json({error:"Stored audio verification failed."},409);
+    if(!obj || obj.size!==row.size_bytes) return corsJson(request, env, {error:"Stored audio verification failed."},409);
     const claim="dispatching:"+Date.now();
     if(isDispatching(row.state)){
       const claimedAt=Number(row.state.split(":")[1]);
       if(await findDispatchedRun(env,row.meeting_id,claimedAt)){
         await recordDispatched(env,id,hash,row.state);
-        return json({ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id,reconciled:true});
+        return corsJson(request, env, {ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id,reconciled:true});
       }
-      if(Date.now()-claimedAt<DISPATCH_GRACE_MS) return json({error:"Processing start is still being confirmed. Retry in a few minutes.",code:"DISPATCH_PENDING"},409);
+      if(Date.now()-claimedAt<DISPATCH_GRACE_MS) return corsJson(request, env, {error:"Processing start is still being confirmed. Retry in a few minutes.",code:"DISPATCH_PENDING"},409);
     }
-    if(!await moveState(env,id,row.state,claim)) return json({error:"Another request is already starting processing.",code:"DISPATCH_PENDING"},409);
+    if(!await moveState(env,id,row.state,claim)) return corsJson(request, env, {error:"Another request is already starting processing.",code:"DISPATCH_PENDING"},409);
     try {
     const metadataKey=row.prefix+"meeting_metadata.json";
     await env.BUCKET.put(metadataKey,row.metadata_json,{httpMetadata:{contentType:"application/json; charset=utf-8"}});
@@ -715,10 +728,10 @@ export default {
       throw error;
     }
     await recordDispatched(env,id,hash,claim);
-    return json({ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id});
+    return corsJson(request, env, {ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id});
    }
    return json({error:"Not found"},404);
-  } catch(err) { return json({error:String(err?.message||err)},500); }
+  } catch(err) { return corsJson(request, env, {error:String(err?.message||err)},500); }
  }
 };
 // CI revalidation: calendar workspace template-literal syntax correction.
