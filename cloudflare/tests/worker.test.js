@@ -46,6 +46,7 @@ test("artifact download cannot be enumerated without an authenticated tenant", a
 test("meeting portal is served without exposing meeting data", async () => {
   const response = await worker.fetch(new Request("https://mom.example/app"), {});
   assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-security-policy"), /connect-src 'self' https:\/\/meeting-mom-v2-upload\.kingramakrishna\.workers\.dev/);
   const page = await response.text();
   assert.match(page, /Calendar &amp; meetings|Calendar & meetings/);
   assert.match(page, /START RECORDING/);
