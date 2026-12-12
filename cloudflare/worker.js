@@ -1,7 +1,21 @@
 import { verifyAccessAssertion, createApplicationSession, requireApplicationUser, revokeApplicationSession } from "./auth.js";
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" };
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: JSON_HEADERS });
-const html = (body, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" } });
+function corsJson(request, env, data, status = 200) {
+  const response = json(data, status);
+  const origin = request.headers.get("origin");
+  const allowed = env.PORTAL_ORIGIN || "https://meeting-mom-v2-staging.kingramakrishna.workers.dev";
+  if (env.APP_MODE !== "guest" || origin !== allowed) return response;
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", origin);
+  headers.set("access-control-allow-methods", "GET, POST, PUT, OPTIONS");
+  headers.set("access-control-allow-headers", "authorization, content-type");
+  headers.set("access-control-max-age", "600");
+  headers.set("vary", "Origin");
+  return new Response(response.body, { status: response.status, headers });
+}
+
+const html = (body, status = 200) => new Response(body, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' https://meeting-mom-v2-upload.kingramakrishna.workers.dev; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" } });
 const enc = new TextEncoder();
 const b64url = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
 async function sha(value) { return b64url(await crypto.subtle.digest("SHA-256", enc.encode(value))); }
@@ -96,14 +110,14 @@ function appPage() {
  <section id="meetingsTab" hidden><h2>Meeting status dashboard</h2><p class="hint">Track every managed meeting, monitor its processing stages and download available files.</p><div id="meetingList"></div><section id="meetingDetails" class="managed-detail" hidden></section></section>
  <section id="recorderTab" hidden><h2>Meeting recorder</h2><p class="hint">Recording starts only after you press START RECORDING. Microphone access is requested by that action; calendar sync never activates the microphone.</p>
   <div class="account"><div><b id="recState">Ready · Not recording</b><small id="localState">Local copy not started</small><small id="onlineState">Online copy: not connected</small></div><button id="folderBtn" class="secondary">Choose recording folder</button></div>
-  <div class="actions"><button id="startRecording" class="primary">RECORD</button><button id="pauseRecording" class="secondary" disabled>PAUSE</button><button id="resumeRecording" class="secondary" disabled>RESUME</button><button id="stopRecording" class="secondary" disabled>STOP</button><button id="downloadRecording" class="quiet" disabled>Download</button></div>
-  <label>Meeting date<input id="recordingDate" type="date" required></label><label>Meeting type<select id="recordingType" required><option value="">Select meeting type (required)</option><option>General Discussion</option><option>Personal Meeting</option><option>Family Meeting</option><option>Daily Office Meeting</option><option>Weekly Review</option><option>Monthly Review</option><option>Sales Review</option><option>Management Review</option><option>Strategy Meeting</option><option>Classroom Lecture</option><option>Online Class</option><option>Training Session</option><option>Workshop</option><option>Seminar</option><option>Project Kick-off</option><option>Daily Stand-up</option><option>Sprint Planning</option><option>Sprint Review</option><option>Retrospective</option><option>Status Review</option><option>Risk Review</option><option>Job Interview</option><option>Performance Review</option><option>Appraisal</option><option>Client Discussion</option><option>Consultation</option><option>Research Discussion</option><option>Brainstorming</option><option>Site Visit Notes</option><option>Daily Operations</option><option>Team Handover</option><option>Incident Review</option><option>Compliance Review</option><option>Vendor Meeting</option></select></label><label>Recording title<input id="recordingTitle" maxlength="120" value="Meeting recording"></label><label>Meeting to record<select id="recordingMeeting"><option value="">Create a new meeting</option></select></label><label>Upload mode<select id="recordingMode"><option value="offline">Offline — save locally, upload when permitted</option><option value="online">Online — upload in background when connected</option></select></label>
-  <p class="hint" id="recordingHint">Local recording uses browser storage. Online R2 chunk upload is not yet connected in this build; no upload is claimed.</p>
+  <div class="actions"><button id="startRecording" class="primary">RECORD</button><button id="pauseRecording" class="secondary" disabled>PAUSE</button><button id="resumeRecording" class="secondary" disabled>RESUME</button><button id="stopRecording" class="secondary" disabled>STOP</button><button id="downloadRecording" class="quiet" disabled>Download</button><button id="uploadRecording" class="primary" disabled>Upload to Meeting MoM</button></div>
+  <label>Meeting date<input id="recordingDate" type="date" required></label><label>Meeting type<select id="recordingType" required><option value="">Select meeting type (required)</option><option>General Discussion</option><option>Personal Meeting</option><option>Family Meeting</option><option>Daily Office Meeting</option><option>Weekly Review</option><option>Monthly Review</option><option>Sales Review</option><option>Management Review</option><option>Strategy Meeting</option><option>Classroom Lecture</option><option>Online Class</option><option>Training Session</option><option>Workshop</option><option>Seminar</option><option>Project Kick-off</option><option>Daily Stand-up</option><option>Sprint Planning</option><option>Sprint Review</option><option>Retrospective</option><option>Status Review</option><option>Risk Review</option><option>Job Interview</option><option>Performance Review</option><option>Appraisal</option><option>Client Discussion</option><option>Consultation</option><option>Research Discussion</option><option>Brainstorming</option><option>Site Visit Notes</option><option>Daily Operations</option><option>Team Handover</option><option>Incident Review</option><option>Compliance Review</option><option>Vendor Meeting</option></select></label><label>Recording title<input id="recordingTitle" maxlength="120" value="Meeting recording"></label><label>Meeting to record<select id="recordingMeeting"><option value="">Create a new meeting</option></select></label><label>Upload mode<select id="recordingMode"><option value="offline">Offline — save locally, upload when permitted</option><option value="online">Online — upload automatically after STOP</option></select></label>
+  <p class="hint" id="recordingHint">Local recording uses browser storage. Online upload sends the saved recording to private R2 storage and starts GitHub processing. Keep the local copy until the server confirms receipt.</p>
  </section>
  <section id="settingsTab" hidden><h2>Settings & account management</h2><p class="hint">Set your display name, classify calendar accounts, and choose where meeting outputs should be stored. Provider sign-in is enabled only after secure OAuth setup.</p><div class="panel"><h3>Calling name</h3><label>Name shown in greetings and meeting workspace<input id="callingName" maxlength="80" placeholder="Your preferred name"></label><button id="saveProfile" class="secondary">Save name</button></div><div class="panel"><h3>Additional calendar sources</h3><p class="hint">One Meeting MoM sign-in can read multiple authorised calendars. Add work, personal, company and custom-domain calendar sources; classify each as Official or Personal to detect overlaps and availability.</p><div id="accountRows"></div><form id="addAccount"><label>Calendar provider<select name="provider"><option value="microsoft">Microsoft 365 / Outlook</option><option value="google">Google Calendar / Google Workspace</option><option value="caldav">CalDAV / custom-domain calendar</option><option value="caldav">Other / custom-domain calendar (CalDAV)</option></select></label><label>Calendar email / account<input name="email" type="email" required placeholder="name@company.com"></label><label>Calendar label<input name="label" maxlength="60" placeholder="Company Work / Personal Gmail"></label><label>Classification<select name="kind"><option value="official">Official</option><option value="personal">Personal</option></select></label><button class="secondary">Add calendar source</button></form><p id="accountStatus" class="hint"></p><div class="actions"></div><p class="hint">Enter an email address and connect through the provider sign-in page. Never enter your email password here. Read-only calendar permission is requested; your Meeting MoM login remains unchanged.</p></div><div class="panel"><h3>Meeting output storage</h3><label>Preferred output location<select id="storageChoice"><option value="local">Local device / selected folder</option><option value="app">Meeting MoM online app storage (R2)</option><option value="drive">Personal Google Drive / OneDrive (provider connection required)</option></select></label><p class="hint" id="storageHint">Local device storage is the current recorder capability. R2 and personal drive routing are not yet enabled for this recorder.</p></div><div class="panel"><h3>Account & privacy</h3><button id="exportSettings" class="secondary">Export all my data</button><button id="logoutSettings" class="quiet">Sign out</button><p class="hint">Use Files & continuity for downloading available server files and linking previous meeting records.</p></div></section>
  <section id="continuityTab" hidden><h2>Files & meeting continuity</h2>
   <div class="account"><div><b>Share a recording for processing</b><p>Create a time-limited guest upload link for an existing recording.</p></div></div>
-  <form id="share"><label>Meeting title<input name="title" maxlength="120" required></label><label>Link validity (hours)<input name="ttl" type="number" min="1" max="168" value="24"></label><label>Maximum file size (MB)<input name="size" type="number" min="1" max="90" value="90"></label><button class="primary">Create guest upload link</button></form><p id="shareout" class="hint"></p>
+  <form id="share"><label>Meeting title<input name="title" maxlength="120" required></label><label>Link validity (hours)<input name="ttl" type="number" min="1" max="168" value="24"></label><label>Maximum file size (MB)<input name="size" type="number" min="1" max="2048" value="2048"></label><button class="primary">Create guest upload link</button></form><p id="shareout" class="hint"></p>
   <hr><h2>Link an earlier meeting</h2><p class="hint">A link is a reference only. It does not authorize Meeting MoM to read a private drive file.</p>
   <form id="external"><label>Meeting title<input name="title" required maxlength="120"></label><label>External share URL<input name="url" type="url" required></label><label>Provider<input name="provider" placeholder="Google Drive / OneDrive / Dropbox"></label><label>Meeting date<input name="date" type="date"></label><label>Compact action history (JSON, optional)<textarea name="snapshot" rows="4" placeholder='[{"action_id":"A1","action":"Confirm supplier quote","owner":"Name","status":"open","evidence_note":""}]'></textarea></label><button class="secondary">Save external reference</button></form><p id="extout" class="hint"></p>
   <hr><h2>Export all my data</h2><button id="export" class="secondary">Download all available files</button><p id="exportout" class="hint"></p><button id="logout" class="quiet">Sign out</button>
@@ -145,10 +159,25 @@ async function refreshManagedMeeting(meetingId){
    if(file.download_url){const link=document.createElement('a');link.className='managed-download';link.href=file.download_url;link.textContent='Download';row.append(link);}
    else if(file.external_url){const link=document.createElement('a');link.href=file.external_url;link.target='_blank';link.rel='noopener';link.textContent='Open source';row.append(link);}
    else {const unavailable=document.createElement('small');unavailable.textContent='Not downloadable';row.append(unavailable);}
+   if(file.artifact_id && /\\.(txt|md)$/i.test(file.display_name||'')){
+    const edit=document.createElement('button');edit.className='secondary';edit.textContent='Edit text';edit.onclick=async()=>{
+     try{
+      const source=await api('/api/editable-artifact/'+encodeURIComponent(file.artifact_id));
+      const editor=document.createElement('section');editor.className='panel artifact-editor';
+      const heading=document.createElement('h4');heading.textContent='Edit · '+(file.display_name||'Meeting text');
+      const area=document.createElement('textarea');area.rows=16;area.value=source.content;area.style.width='100%';area.style.minHeight='280px';area.style.fontFamily='ui-monospace,monospace';area.style.lineHeight='1.5';
+      const controls=document.createElement('div');controls.className='actions';
+      const save=document.createElement('button');save.className='primary';save.textContent='Save edited text';
+      const cancel=document.createElement('button');cancel.className='quiet';cancel.textContent='Close editor';cancel.onclick=()=>editor.remove();
+      save.onclick=async()=>{save.disabled=true;try{const result=await api('/api/editable-artifact/'+encodeURIComponent(file.artifact_id),{method:'PUT',headers:{'content-type':'text/plain; charset=utf-8'},body:area.value});toast(result.backup_created?'Changes saved; previous version backed up.':'Changes saved.');await refreshManagedMeeting(meetingId)}catch(err){toast('Save failed: '+err.message);save.disabled=false}};
+      controls.append(save,cancel);editor.append(heading,area,controls);panel.append(editor);editor.scrollIntoView({behavior:'smooth',block:'start'});
+     }catch(err){toast('Could not open editor: '+err.message)}
+    };row.append(edit);
+   }
    panel.append(row);
   }
   const refresh=document.createElement('button');refresh.className='secondary';refresh.textContent='REFRESH NOW';refresh.onclick=()=>refreshManagedMeeting(meetingId);panel.append(refresh);
-  if(['COMPLETED','FAILED','REFERENCE_ONLY'].includes(state)&&managedTrackerTimer){clearInterval(managedTrackerTimer);managedTrackerTimer=null;}
+  if(['COMPLETED','PARTIAL','PARTIAL_REVIEW_REQUIRED','FAILED','REFERENCE_ONLY'].includes(state)&&managedTrackerTimer){clearInterval(managedTrackerTimer);managedTrackerTimer=null;}
  }catch(err){panel.textContent='Could not load meeting details: '+err.message;}
 }
 function openEvent(id){selected=events.find(x=>x.id===id);if(!selected)return;$('dialogTitle').textContent='Edit meeting';$('editTitle').value=selected.title;$('editStart').value=toLocal(selected.start);$('editEnd').value=toLocal(selected.end);$('editSource').value=selected.source||'Manual';$('editLocation').value=selected.location||'';$('editDescription').value=selected.description||'';$('editType').value=selected.meetingType||'General Discussion';$('editClass').value=selected.classification||'official';$('eventDialog').showModal()}function toLocal(x){const d=new Date(x);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}$('saveEvent').onclick=e=>{e.preventDefault();if(!selected)return;Object.assign(selected,{title:$('editTitle').value.trim()||'Untitled meeting',start:new Date($('editStart').value).toISOString(),end:new Date($('editEnd').value).toISOString(),source:$('editSource').value,location:$('editLocation').value,description:$('editDescription').value,meetingType:$('editType').value,classification:$('editClass').value,edited:true});save();$('eventDialog').close();render();toast('Meeting changes saved on this device.')};function unescapeICS(s){return s.replace(/\\\\n/gi,'\\n').replace(/\\\\,/g,',').replace(/\\\\;/g,';').replace(/\\\\\\\\/g,'\\\\')}function parseICS(text,source){const lines=text.replace(/\\r?\\n[ \\t]/g,'').split(/\\r?\\n/),out=[];let item=null;for(const line of lines){if(line==='BEGIN:VEVENT'){item={};continue}if(line==='END:VEVENT'&&item){const get=k=>Object.entries(item).find(([key])=>key.split(';')[0]===k)?.[1]||'';const parseDate=s=>{if(!s)return null;const m=s.match(/^(\\d{4})(\\d{2})(\\d{2})(?:T(\\d{2})(\\d{2})(\\d{2})?(Z)?)?$/);if(!m)return new Date(s);return new Date(Number(m[1]),Number(m[2])-1,Number(m[3]),Number(m[4]||0),Number(m[5]||0),Number(m[6]||0))};const a=parseDate(get('DTSTART')),b=parseDate(get('DTEND'))||new Date(+a+3600000);if(a&&!isNaN(+a))out.push({id:'ics_'+crypto.randomUUID(),title:unescapeICS(get('SUMMARY'))||'Untitled event',start:a.toISOString(),end:b.toISOString(),source,location:unescapeICS(get('LOCATION')),description:unescapeICS(get('DESCRIPTION')),uid:get('UID'),revision:get('SEQUENCE'),edited:false});item=null;continue}if(item){const p=line.indexOf(':');if(p>0)item[line.slice(0,p)]=line.slice(p+1)}}return out}async function importFiles(files){let added=0,updated=0;for(const file of files){const incoming=parseICS(await file.text(),file.name);for(const ev of incoming){const old=events.find(x=>x.uid&&x.uid===ev.uid&&x.source===ev.source);if(old){if(!old.edited){Object.assign(old,ev);updated++}}else{events.push(ev);added++}}}save();render();if($('icsState'))$('icsState').textContent=events.length+' imported calendar events';$('syncStatus').textContent='Last manual .ics sync: '+new Date().toLocaleString()+' · '+added+' added · '+updated+' updated';toast('Calendar sync complete: '+added+' added, '+updated+' refreshed.')}$('sync').onclick=async()=>{await syncCalendarEvents();await loadCalendarEvents();$('syncStatus').textContent='Calendar records synchronised with your Meeting MoM account.';toast('Calendar records synchronised.');};$('sync2').onclick=async()=>{await syncCalendarEvents();await loadCalendarEvents();$('syncStatus').textContent='Calendar records synchronised with your Meeting MoM account.';toast('Calendar records synchronised.');};$('disconnect').onclick=()=>{if(confirm('Clear all imported calendar events from this browser?')){events=events.filter(x=>x.source==='Manual');save();render();if($('icsState'))$('icsState').textContent='Imported calendar data cleared';toast('Imported calendar data cleared.')}};$('view').onchange=render;$('prev').onclick=()=>{const v=$('view').value;cursor=v==='month'?new Date(cursor.getFullYear(),cursor.getMonth()-1,1):shift(cursor,v==='15'?-15:v==='day'?-1:v==='half'?-0.5:-7);render()};$('next').onclick=()=>{const v=$('view').value;cursor=v==='month'?new Date(cursor.getFullYear(),cursor.getMonth()+1,1):shift(cursor,v==='15'?15:v==='day'?1:v==='half'?1:7);render()};$('today').onclick=()=>{cursor=new Date();cursor.setHours(0,0,0,0);render()};$('welcomeCreate').onclick=()=>$('newMeeting').click();$('welcomeContinue').onclick=()=>document.querySelector('[data-tab="meetings"]').click();
@@ -175,7 +204,7 @@ $('startRecording').onclick=async()=>{
  try{
   if(!navigator.mediaDevices?.getUserMedia)throw new Error('This browser does not provide microphone recording. Use a current HTTPS browser.');
   mediaStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-  recordingId='rec_'+crypto.randomUUID();chunkIndex=0;recordingBlob=null;chunkWrites=Promise.resolve();
+  recordingId='rec_'+crypto.randomUUID();chunkIndex=0;recordingBlob=null;$('downloadRecording').disabled=true;$('uploadRecording').disabled=true;chunkWrites=Promise.resolve();
   const db=await openChunkDB();db.close();
   const mime=['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(x=>MediaRecorder.isTypeSupported?.(x))||'';
   recorder=new MediaRecorder(mediaStream,mime?{mimeType:mime}:undefined);
@@ -187,7 +216,8 @@ $('startRecording').onclick=async()=>{
    if(current){current.status=recordingBlob?.size?'recorded':'recording-error';current.recordingLocation='local-indexeddb';current.recordingId=recordingId;current.recordingMode=$('recordingMode').value;save();refreshDashboard()}
    $('recState').textContent=recordingBlob?.size?'Recording saved locally':'Recording save failed';
    $('localState').textContent=recordingBlob?.size?'Local copy assembled · '+chunkIndex+' chunks':'No verified local copy';
-   $('downloadRecording').disabled=!recordingBlob?.size;
+   $('downloadRecording').disabled=!recordingBlob?.size;$('uploadRecording').disabled=!recordingBlob?.size;
+   if(recordingBlob?.size && $('recordingMode').value==='online') uploadRecordingToR2(recordingBlob,current).catch(e=>{ $('onlineState').textContent='Upload failed · '+e.message+' · use Upload to Meeting MoM to retry'; $('recordingHint').textContent='The local recording is safe. Upload can be retried without recording again.'; });
    if(folderHandle&&recordingBlob?.size){try{const permission=await folderHandle.queryPermission({mode:'readwrite'});if(permission==='granted'){const h=await folderHandle.getFileHandle((current?.title||'Meeting recording').replace(/[^a-z0-9-_ ]/gi,'_')+'.webm',{create:true});const w=await h.createWritable();await w.write(recordingBlob);await w.close();$('localState').textContent='Local copy saved to selected folder'}}catch(e){$('recordingHint').textContent='Folder permission unavailable; use Download. '+e.message}}
    mediaStream?.getTracks().forEach(t=>t.stop());mediaStream=null;
    $('startRecording').disabled=false;$('pauseRecording').disabled=true;$('resumeRecording').disabled=true;$('stopRecording').disabled=true;
@@ -201,7 +231,88 @@ $('startRecording').onclick=async()=>{
 $('pauseRecording').onclick=()=>{if(recorder?.state==='recording'){recorder.pause();$('recState').textContent='Recording paused';$('pauseRecording').disabled=true;$('resumeRecording').disabled=false}};
 $('resumeRecording').onclick=()=>{if(recorder?.state==='paused'){recorder.resume();$('recState').textContent='Recording';$('pauseRecording').disabled=false;$('resumeRecording').disabled=true}};
 async function getRecordingChunks(id){const db=await openChunkDB();const chunks=await new Promise((resolve,reject)=>{const tx=db.transaction('chunks','readonly'),req=tx.objectStore('chunks').getAll();req.onsuccess=()=>resolve(req.result.filter(x=>x.recordingId===id).sort((a,b)=>a.id.localeCompare(b.id)).map(x=>x.blob));req.onerror=()=>reject(req.error)});db.close();return chunks}
-$('stopRecording').onclick=()=>{if(recorder&&['recording','paused'].includes(recorder.state)){recorder.stop();$('recState').textContent='Finalising local recording';$('pauseRecording').disabled=true;$('resumeRecording').disabled=true;$('stopRecording').disabled=true;$('onlineState').textContent='Upload state depends on selected mode; this branch does not yet have the resumable upload endpoint.'}};
+async function restoreLatestLocalRecording(){
+ try{
+  const saved=events.filter(x=>x.recordingId).slice(-1)[0];if(!saved)return;
+  const chunks=await getRecordingChunks(saved.recordingId);if(!chunks.length)return;
+  recordingId=saved.recordingId;chunkIndex=chunks.length;recordingBlob=new Blob(chunks,{type:chunks[0]?.type||'audio/webm'});
+  $('recordingTitle').value=saved.title||'Meeting recording';
+  if(saved.start)$('recordingDate').value=new Date(saved.start).toISOString().slice(0,10);
+  $('recordingMeeting').value=saved.id;
+  $('downloadRecording').disabled=false;$('uploadRecording').disabled=!!saved.serverMeetingId;
+  $('localState').textContent='Local recording restored · '+chunks.length+' chunks';
+  $('onlineState').textContent=saved.serverMeetingId?'Already uploaded · Meeting ID '+saved.serverMeetingId:'Local copy restored · ready to upload or retry';
+  $('recordingHint').textContent=saved.serverMeetingId?'The original local recording is still available for download. The server copy is tracked in Meetings.':'A saved local recording was recovered from this browser. Upload it to Meeting MoM or download the local copy.';
+ }catch(e){$('localState').textContent='Local recording recovery unavailable · '+e.message}
+}
+async function uploadRecordingToR2(blob,meeting){
+ if(!blob?.size)throw new Error('No completed local recording is available.');
+ if(meeting?.serverMeetingId){$('onlineState').textContent='Already uploaded · Meeting ID '+meeting.serverMeetingId;return {meeting_id:meeting.serverMeetingId,already_queued:true};}
+ const maxBytes=2*1024*1024*1024;if(blob.size>maxBytes)throw new Error('Recording exceeds the current 2 GB per-file limit. The local copy is retained; contact the administrator to raise the configured cap.');
+ const title=String(meeting?.title||$('recordingTitle').value||'Meeting recording').trim();
+ const date=$('recordingDate').value||new Date().toISOString().slice(0,10);
+ const extension=(blob.type||'').includes('mp4')?'mp4':'webm';
+ const filename=(title.replace(/[^a-z0-9-_ ]/gi,'_').trim()||'meeting-recording')+'.'+extension;
+ const mime=blob.type||'audio/webm',sessionKey='mom_r2_upload_'+String(recordingId||'active');
+ const meta={title,date,start_time:meeting?.start?new Date(meeting.start).toTimeString().slice(0,5):'',end_time:new Date().toTimeString().slice(0,5),venue:meeting?.location||'',agenda:meeting?.description||'',meeting_type:meeting?.meetingType||$('recordingType').value||'General Discussion',source:'in_app_recorder'};
+ const createSession=async()=>{
+  const share=await api('/api/share-links',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title,ttl_hours:24,max_upload_bytes:maxBytes})});
+  const shareUrl=new URL(share.url,location.origin),token=decodeURIComponent(shareUrl.pathname.split('/').filter(Boolean).pop()||'');
+  if(!token)throw new Error('Secure upload link did not contain an upload token.');
+  const guest=shareUrl.origin;
+  const ir=await fetch(guest+'/api/upload-intent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token,file_name:filename,mime_type:mime,size:blob.size,metadata:meta})});
+  const intent=await ir.json();if(!ir.ok)throw new Error(intent.error||('Upload session failed: HTTP '+ir.status));
+  const saved={guest,token,upload_id:intent.upload_id,filename,size:blob.size,mime};
+  try{sessionStorage.setItem(sessionKey,JSON.stringify(saved))}catch(_){}
+  return {session:saved,intent};
+ };
+ $('uploadRecording').disabled=true;$('onlineState').textContent='Preparing secure upload…';
+ try{
+  let session=null,intent=null;
+  try{session=JSON.parse(sessionStorage.getItem(sessionKey)||'null')}catch(_){}
+  if(!session||session.filename!==filename||Number(session.size)!==blob.size||session.mime!==mime){
+   const created=await createSession();session=created.session;intent=created.intent;
+  }else{
+   const ir=await fetch(session.guest+'/api/upload-intent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token:session.token,file_name:filename,mime_type:mime,size:blob.size,metadata:meta})});
+   intent=await ir.json();
+   if(ir.status===410){const created=await createSession();session=created.session;intent=created.intent;}
+   else if(!ir.ok)throw new Error(intent.error||('Upload session failed: HTTP '+ir.status));
+  }
+  $('onlineState').textContent='Uploading recording to private storage…';
+  if(!intent.already_uploaded){
+   if(blob.size>8*1024*1024){
+    const sr=await fetch(session.guest+'/api/multipart/'+encodeURIComponent(intent.upload_id)+'/start',{method:'POST',headers:{authorization:'Bearer '+session.token}}),started=await sr.json();
+    if(!sr.ok)throw new Error(started.error||('Could not start resumable upload: HTTP '+sr.status));
+    if(!started.already_uploaded){
+     const partSize=started.part_size||16*1024*1024,doneParts=new Set((started.uploaded_parts||[]).map(p=>p.partNumber));
+     for(let offset=0,part=1;offset<blob.size;offset+=partSize,part++){
+      const end=Math.min(blob.size,offset+partSize);if(doneParts.has(part))continue;
+      $('onlineState').textContent='Uploading recording · '+Math.round(Math.min(blob.size,offset)/blob.size*100)+'% · part '+part;
+      const pr=await fetch(session.guest+'/api/multipart/'+encodeURIComponent(intent.upload_id)+'/'+part,{method:'PUT',headers:{authorization:'Bearer '+session.token,'content-type':'application/octet-stream'},body:blob.slice(offset,end)});
+      const partResult=await pr.json();if(!pr.ok)throw new Error(partResult.error||('Upload part '+part+' failed: HTTP '+pr.status));
+      try{sessionStorage.setItem(sessionKey,JSON.stringify({...session,uploaded_parts:part}))}catch(_){}
+     }
+     $('onlineState').textContent='Finalising resumable upload…';
+     const fr=await fetch(session.guest+'/api/multipart/'+encodeURIComponent(intent.upload_id)+'/complete',{method:'POST',headers:{authorization:'Bearer '+session.token}});
+     const finished=await fr.json();if(!fr.ok)throw new Error(finished.error||('Could not complete multipart upload: HTTP '+fr.status));
+    }
+   }else{
+    await new Promise((resolve,reject)=>{const xhr=new XMLHttpRequest();xhr.open('PUT',new URL(intent.upload_url,session.guest).toString());xhr.setRequestHeader('authorization','Bearer '+session.token);xhr.setRequestHeader('content-type',mime);xhr.upload.onprogress=e=>{if(e.lengthComputable)$('onlineState').textContent='Uploading to private storage · '+Math.round(e.loaded/e.total*100)+'%'};xhr.onload=()=>xhr.status>=200&&xhr.status<300?resolve():reject(new Error('R2 upload failed: HTTP '+xhr.status));xhr.onerror=()=>reject(new Error('Network error while uploading. The local copy is retained.'));xhr.send(blob)});
+   }
+  }
+  $('onlineState').textContent='Verifying upload and starting GitHub Actions…';
+  const cr=await fetch(session.guest+'/api/complete/'+encodeURIComponent(intent.upload_id),{method:'POST',headers:{authorization:'Bearer '+session.token}});const done=await cr.json();if(!cr.ok)throw new Error(done.error||done.code||('Processing dispatch failed: HTTP '+cr.status));
+  try{sessionStorage.removeItem(sessionKey)}catch(_){}
+  $('onlineState').textContent='Uploaded · GitHub processing queued · Meeting ID '+done.meeting_id;
+  $('recordingHint').textContent='The original recording remains saved locally and has been registered in private R2 storage. Track the processing result in Meetings.';
+  if(meeting){meeting.serverMeetingId=done.meeting_id;meeting.status='uploaded';save()}
+  try{const latest=await api('/api/meetings');serverMeetings=latest.meetings||[];serverManagedCount=serverMeetings.length;renderMeetingList();refreshDashboard()}catch(_){ }
+  toast('Recording uploaded. GitHub processing has been queued.');
+  return done;
+ }finally{$('uploadRecording').disabled=!recordingBlob?.size}
+}
+$('uploadRecording').onclick=async()=>{const meeting=events.find(x=>x.id===$('recordingMeeting').value);try{await uploadRecordingToR2(recordingBlob,meeting)}catch(e){$('onlineState').textContent='Upload failed · '+e.message;toast('Upload failed: '+e.message)}}
+$('stopRecording').onclick=()=>{if(recorder&&['recording','paused'].includes(recorder.state)){recorder.stop();$('recState').textContent='Finalising local recording';$('pauseRecording').disabled=true;$('resumeRecording').disabled=true;$('stopRecording').disabled=true;$('onlineState').textContent='Recording finalising locally. Upload will be available when the local copy is assembled.'}};
 $('downloadRecording').onclick=()=>{if(!recordingBlob)return;const u=URL.createObjectURL(recordingBlob),a=document.createElement('a');a.href=u;a.download=(($('recordingTitle').value||'Meeting recording').replace(/[^a-z0-9-_ ]/gi,'_'))+'.webm';a.click();URL.revokeObjectURL(u)};
 $('share').onsubmit=async e=>{e.preventDefault();const f=e.target,o=$('shareout');try{const d=await api('/api/share-links',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:f.elements.title.value,ttl_hours:+f.elements.ttl.value,max_upload_bytes:+f.elements.size.value*1048576})});const a=document.createElement('a');a.href=d.url;a.textContent=location.origin+d.url;o.replaceChildren(a)}catch(x){o.textContent=x.message}};
 $('external').onsubmit=async e=>{e.preventDefault();const f=e.target,o=$('extout');try{const snapshot=f.elements.snapshot.value.trim()?JSON.parse(f.elements.snapshot.value):{};const d=await api('/api/external-references',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({title:f.elements.title.value,url:f.elements.url.value,provider:f.elements.provider.value,meeting_date:f.elements.date.value,continuity_snapshot:snapshot})});o.textContent='External reference saved: '+d.meeting_id;f.reset()}catch(x){o.textContent=x.message}};
@@ -218,14 +329,14 @@ function refreshDashboard(){const now=Date.now();$('totalMeetings').textContent=
 function renderAccounts(){const root=$('accountRows');root.replaceChildren();if(!settings.accounts.length){root.textContent='No email accounts added yet.';return}for(const a of settings.accounts){const row=document.createElement('div');row.className='account';const info=document.createElement('div'),title=document.createElement('b'),meta=document.createElement('small'),select=document.createElement('select'),remove=document.createElement('button');title.textContent=a.label||a.email;meta.textContent=(a.provider||'calendar')+' · '+a.email+' · source classification only until provider connection is authorised';select.innerHTML='<option value="official">Official</option><option value="personal">Personal</option>';select.value=a.kind;select.onchange=()=>{a.kind=select.value;saveSettings();events.forEach(e=>{if(e.accountEmail?.toLowerCase()===a.email.toLowerCase())e.classification=a.kind});save();render();toast('Account classification updated.')};remove.textContent='Remove';remove.className='quiet';remove.onclick=()=>{settings.accounts=settings.accounts.filter(x=>x.email!==a.email);saveSettings();renderAccounts()};info.append(title,meta);row.append(info,select,remove);root.append(row)}}
 $('callingName').value=settings.callingName||'';if(settings.callingName)$('welcome').textContent='Hi there, '+settings.callingName+'! What meeting would you like to organise today?';$('storageChoice').value=settings.storageChoice||'local';$('saveProfile').onclick=()=>{settings.callingName=$('callingName').value.trim();saveSettings();$('welcome').textContent='Hi there, '+(settings.callingName||window.meetingUser||'there')+'! What meeting would you like to organise today?';toast('Calling name saved on this device.')};
 $('addAccount').onsubmit=async e=>{e.preventDefault();const f=e.target,email=f.elements.email.value.trim(),provider=f.elements.provider.value;if(provider==='caldav'){$('accountStatus').textContent='Automatic CalDAV connection is not enabled yet. This provider requires a secure endpoint and credential flow.';return}try{$('accountStatus').textContent='Opening secure provider authorisation…';const d=await api('/api/calendar-connections/start',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({provider,email,label:f.elements.label.value.trim()||email,classification:f.elements.kind.value})});location.href=d.authorization_url}catch(err){$('accountStatus').textContent=err.message}};$('connectGoogleProvider').onclick=()=>{const email=prompt('Google Calendar email address');if(email)startCalendarConnect('google',email,'personal')};$('connectMicrosoftProvider').onclick=()=>{const email=prompt('Microsoft 365 / Outlook calendar email address');if(email)startCalendarConnect('microsoft',email,'official')};async function startCalendarConnect(provider,email,classification){try{const d=await api('/api/calendar-connections/start',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({provider,email,classification,label:email})});location.href=d.authorization_url}catch(e){toast(e.message)}}
-$('storageChoice').onchange=()=>{settings.storageChoice=$('storageChoice').value;saveSettings();$('storageHint').textContent=settings.storageChoice==='local'?'Local device storage selected. Folder selection and download are available; browser support varies.':settings.storageChoice==='app'?'Meeting MoM R2 storage selected as a preference only. Recorder upload is not yet connected.':'Personal cloud drive selected as a preference only. Connect a provider before uploads can be enabled.'};
+$('storageChoice').onchange=()=>{settings.storageChoice=$('storageChoice').value;saveSettings();$('storageHint').textContent=settings.storageChoice==='local'?'Local device storage selected. Folder selection and download are available; browser support varies.':settings.storageChoice==='app'?'Meeting MoM R2 storage selected. Use Online upload mode or Upload to Meeting MoM after recording.':'Personal cloud drive selected as a preference only. Connect a provider before uploads can be enabled.'};
 $('exportSettings').onclick=()=>$('export').click();$('logoutSettings').onclick=()=>$('logout').click();
 $('welcomeRecord').onclick=()=>{document.querySelector('[data-tab="recorder"]').click();if(!$('recordingMeeting').value){const ev={id:'manual_'+crypto.randomUUID(),title:'New meeting',start:new Date().toISOString(),end:new Date(Date.now()+3600000).toISOString(),source:'Manual',meetingType:'General Discussion',classification:'official',edited:true,status:'planned'};events.push(ev);save();render();$('recordingMeeting').value=ev.id;$('recordingTitle').value=ev.title}};
 $('recordingMeeting').onchange=()=>{const ev=events.find(x=>x.id===$('recordingMeeting').value);if(ev){$('recordingTitle').value=ev.title;$('recordingHint').textContent='Recording for '+ev.title+' · '+(ev.meetingType||'General Discussion')+' · '+(ev.classification||'official')}};
 $('startRecording').addEventListener('click',()=>{const ev=events.find(x=>x.id===$('recordingMeeting').value);if(ev){ev.status='recording';ev.title=$('recordingTitle').value||ev.title;save();refreshDashboard()}});
 renderAccounts();refreshDashboard();loadCalendarEvents();
 api('/api/meetings').then(d=>{serverMeetings=d.meetings||[];serverManagedCount=serverMeetings.length;renderMeetingList();refreshDashboard()}).catch(()=>{});
-render();`;
+render();restoreLatestLocalRecording();`;
  return html(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Meeting MoM Calendar</title><style>
  :root{font:15px Inter,system-ui,sans-serif;color:#eaf0ff;background:#0b1220;color-scheme:dark}*{box-sizing:border-box}body{margin:0;padding:22px;background:radial-gradient(ellipse at 15% 0%,#1d3154 0,transparent 38%),#0b1220}.shell{max-width:1200px;margin:auto;background:#121e31;border:1px solid #293b58;border-radius:22px;padding:24px;box-shadow:0 20px 70px #0006}.top,.toolbar,.actions,.dialogtop{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.eyebrow{font-size:11px;letter-spacing:2px;color:#83b9ff;font-weight:800}h1{font-size:clamp(25px,4vw,36px);margin:6px 0}h2{font-size:19px}p{color:#aebbd0;line-height:1.5}.tabs{display:flex;gap:8px;border-bottom:1px solid #30415d;margin:22px 0 18px}.tabs button{background:none;color:#aebbd0;border:0;border-bottom:2px solid transparent;border-radius:0}.tabs button.active{color:#fff;border-color:#70a9ff}.toolbar{justify-content:flex-start;margin:12px 0}.toolbar strong{min-width:180px}button,select,input,textarea{font:inherit;border-radius:10px;padding:10px 13px;border:1px solid #435673;background:#0d1728;color:#eaf0ff}button{cursor:pointer}button:disabled{opacity:.4;cursor:not-allowed}.quiet{background:#1a2a42}.primary{background:#397de8;border:0;color:white;font-weight:700}.secondary{background:#243955}.filebtn{display:inline-flex;align-items:center;justify-content:center;padding:11px 15px;border-radius:10px;cursor:pointer}.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:16px 0}.summary div{background:#1a2a42;padding:12px 15px;border-radius:13px}.summary b{display:block;font-size:24px}.summary span,.hint,small{font-size:12px;color:#9eafc8}.panel{background:#172840;border:1px solid #304766;border-radius:14px;padding:16px;margin:14px 0}.panel h3{margin:0 0 8px}.panel button{margin:5px 8px 5px 0}.panel hr{border:0;border-top:1px solid #30415d;margin:18px 0}.calendar{border:1px solid #30415d;border-radius:14px;overflow:hidden}.gridview{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}.daycell{min-height:105px;padding:7px;border-right:1px solid #30415d;border-bottom:1px solid #30415d;min-width:0}.daycell.today{background:#1b3454}.dayhead{font-size:12px;color:#aabbd4;margin-bottom:7px}.eventchip{display:block;width:100%;text-align:left;background:#234a78;border:0;padding:6px 7px;margin:3px 0;font-size:11px;white-space:normal;overflow-wrap:anywhere}.agenda{padding:8px 14px}.hourrow{display:grid;grid-template-columns:55px 1fr;min-height:48px;border-bottom:1px solid #293b58}.hourrow>span{font-size:12px;color:#9eafc8;padding-top:9px}.hourslot{padding:3px}.actions{justify-content:flex-start;margin:15px 0}.account,.listitem{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:16px 0;border-bottom:1px solid #30415d}.account p{margin:5px 0}.account small{display:block}.listitem{align-items:flex-start;flex-direction:column}.listitem button{max-width:100%}.managed-detail{margin-top:18px;padding:18px;border:1px solid #3b5274;border-radius:16px;background:#172840}.managed-head{display:flex;align-items:center;justify-content:space-between;gap:12px}.managed-head h3{margin:0}.managed-head button{width:auto;margin:0}.managed-state{margin-top:12px;font-weight:800;color:#b9d8ff}.managed-progress{height:10px;border-radius:99px;background:#30415d;overflow:hidden;margin:10px 0}.managed-progress i{display:block;height:100%;background:#4ade80;transition:width .3s}.managed-file{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 0;border-top:1px solid #30415d}.managed-file small{display:block}.managed-download{white-space:nowrap;background:#244b78;padding:8px 12px;border-radius:9px;text-decoration:none}.managed-error{color:#fca5a5;background:#451f2a;padding:10px;border-radius:9px}.managed-history{font-size:12px;padding:7px 0;border-top:1px solid #30415d;color:#c3d0e4}label{display:block;margin:12px 0 5px}label input,label textarea{display:block;width:100%;margin-top:5px}dialog{width:min(94vw,520px);background:#15243a;color:#eef3ff;border:1px solid #476080;border-radius:16px;padding:22px}dialog::backdrop{background:#020617bb}.dialogtop{margin-bottom:12px}#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#294b70;padding:12px 18px;border-radius:12px;opacity:0;pointer-events:none;transition:.2s}#toast.show{opacity:1}.hint{margin-top:12px}@media(max-width:700px){.tabs{overflow-x:auto;flex-wrap:nowrap;-webkit-overflow-scrolling:touch}.tabs button{flex:none;white-space:nowrap}select,input,textarea{max-width:100%}body{padding:7px}.shell{padding:14px;border-radius:15px}.gridview{grid-template-columns:repeat(2,minmax(0,1fr))}.daycell{min-height:90px}.summary b{font-size:20px}.toolbar select{width:100%}.account{align-items:flex-start;flex-direction:column}.account button,.account .filebtn{width:100%}.top{align-items:flex-start}}
  </style><main class="shell">${content}</main><script>${script}</script></html>`);
@@ -273,16 +384,53 @@ async function dispatch(env, payload) {
     throw error;
   }
 }
-function guestTrackingPage(token) { const body="<h1>Meeting MoM — Processing Status</h1><p>Your recording has been received. This page shows verified processing updates for this upload.</p><div id=\"status\" class=\"status\">Checking status…</div><div class=\"bar\"><i id=\"fill\"></i></div><div id=\"steps\"></div><p id=\"updated\" class=\"small\"></p><div id=\"outputs\"></div><button id=\"refresh\">Refresh status</button>"; const script="const token="+JSON.stringify(token)+",st=document.getElementById('status'),steps=document.getElementById('steps'),fill=document.getElementById('fill');const labels=['QUEUED','DOWNLOADING','CONVERTING','TRANSCRIBING','TRANSLATING','ANALYZING','SUMMARIZING','GENERATING_MOM','UPLOADING','COMPLETED'];function esc(x){return String(x||'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));}async function load(){try{const r=await fetch('/api/guest-status?token='+encodeURIComponent(token),{cache:'no-store'}),d=await r.json();if(!r.ok)throw Error(d.error||'Status unavailable');const n=labels.indexOf(d.status),p=d.progress_percent;st.innerHTML='<b>'+esc(d.title)+'</b><br><strong>'+esc(d.status)+'</strong><br>'+esc(d.message)+(d.error_message?'<br><span class=\"error\">'+esc(d.error_code)+' · '+esc(d.error_message)+'</span>':'');fill.style.width=(p===null?0:Math.max(0,Math.min(100,p)))+'%';steps.innerHTML=labels.map((x,i)=>'<div class=\"step '+(i<n?'done':i===n?'active':'')+'\">'+(i<n?'✓':i===n?'●':'○')+' '+x.replaceAll('_',' ')+'</div>').join('');document.getElementById('updated').textContent='Last updated: '+(d.updated_at?new Date(d.updated_at).toLocaleString():'Awaiting processor update');document.getElementById('outputs').innerHTML=(d.artifacts||[]).map(a=>'<div>'+esc(a.display_name)+' · '+esc(a.artifact_kind)+'</div>').join('');}catch(e){st.textContent=e.message;}}document.getElementById('refresh').onclick=load;load();setInterval(load,10000);"; return html(page("Meeting MoM Status",body,script)); }
+async function syncR2ArtifactsForMeeting(env, meetingId, meeting, processorStatus = {}) {
+  if (!meeting || meeting.storage_kind !== "managed_r2" || !meeting.storage_prefix) return 0;
+  const reviewOnly = String(processorStatus.output_policy || '').toUpperCase() === 'TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM';
+  let cursor, indexed = 0;
+  do {
+    const page = await env.BUCKET.list({ prefix: meeting.storage_prefix, limit: 1000, cursor });
+    for (const object of page.objects || []) {
+      const key = String(object.key || "");
+      if (!key.startsWith(meeting.storage_prefix) || key.includes("..") || key.startsWith("/")) continue;
+      const relative = key.slice(meeting.storage_prefix.length);
+      if (!relative || relative.startsWith("BATCHES/") || relative.startsWith("EDIT_HISTORY/") || relative.endsWith("/") || ["PROCESSING_STATUS.json","meeting_metadata.json"].includes(relative)) continue;
+      const name = relative.split("/").pop();
+      if (reviewOnly && (!relative.startsWith("TRANSCRIPT/") || !["REVIEW ONLY - Timestamped Transcript.txt","PROCESSING QUALITY SUMMARY.txt"].includes(name))) continue;
+      const lower = name.toLowerCase();
+      const kind = lower.includes("transcript") ? "transcript" :
+        lower.includes("translation") ? "translation" :
+        lower.includes("evidence") ? "ai_evidence" :
+        lower.includes("summary") ? "summary" :
+        lower.includes("mom") || lower.endsWith(".docx") ? "meeting_minutes" :
+        lower.includes("status") ? "processing_status" :
+        lower.includes("metadata") ? "meeting_metadata" :
+        lower.includes("audio") || /\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name) ? "original_audio" : "processor_output";
+      const ext = lower.split(".").pop();
+      const mime = object.httpMetadata?.contentType || ({
+        txt:"text/plain; charset=utf-8", md:"text/markdown; charset=utf-8",
+        json:"application/json", docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        pdf:"application/pdf", wav:"audio/wav", mp3:"audio/mpeg", m4a:"audio/mp4",
+        webm:"audio/webm", mp4:"video/mp4"
+      }[ext] || "application/octet-stream");
+      await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,object_key,created_at) VALUES (?,?,?,?,?,?,?,'managed_r2',?,?) ON CONFLICT(object_key) WHERE object_key IS NOT NULL DO UPDATE SET artifact_kind=excluded.artifact_kind,display_name=excluded.display_name,mime_type=excluded.mime_type,byte_size=excluded.byte_size WHERE meeting_artifacts.meeting_id=excluded.meeting_id AND meeting_artifacts.owner_user_id=excluded.owner_user_id")
+        .bind(crypto.randomUUID(), meetingId, meeting.owner_user_id, kind, name, mime, Number(object.size)||0, key, Date.now()).run();
+      indexed++;
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return indexed;
+}
+function guestTrackingPage(token) { const body="<h1>Meeting MoM — Processing Status</h1><p>Your recording has been received. This page shows verified processing updates for this upload.</p><div id=\"status\" class=\"status\">Checking status…</div><div class=\"bar\"><i id=\"fill\"></i></div><div id=\"steps\"></div><p id=\"updated\" class=\"small\"></p><div id=\"outputs\"></div><button id=\"refresh\">Refresh status</button>"; const script="const token="+JSON.stringify(token)+",st=document.getElementById('status'),steps=document.getElementById('steps'),fill=document.getElementById('fill');const labels=['QUEUED','DOWNLOADING','CONVERTING','TRANSCRIBING','TRANSLATING','ANALYZING','SUMMARIZING','GENERATING_MOM','UPLOADING','COMPLETED','PARTIAL','FAILED'];function esc(x){return String(x||'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));}async function load(){try{const r=await fetch('/api/guest-status?token='+encodeURIComponent(token),{cache:'no-store'}),d=await r.json();if(!r.ok)throw Error(d.error||'Status unavailable');const n=labels.indexOf(d.status),p=d.progress_percent;st.innerHTML='<b>'+esc(d.title)+'</b><br><strong>'+esc(d.status)+'</strong><br>'+esc(d.message)+(d.error_message?'<br><span class=\"error\">'+esc(d.error_code)+' · '+esc(d.error_message)+'</span>':'');fill.style.width=(p===null?0:Math.max(0,Math.min(100,p)))+'%';steps.innerHTML=labels.map((x,i)=>'<div class=\"step '+(i<n?'done':i===n?'active':'')+'\">'+(i<n?'✓':i===n?'●':'○')+' '+x.replaceAll('_',' ')+'</div>').join('');document.getElementById('updated').textContent='Last updated: '+(d.updated_at?new Date(d.updated_at).toLocaleString():'Awaiting processor update');document.getElementById('outputs').innerHTML=(d.artifacts||[]).map(a=>'<div><a href=\"/api/guest-download?token='+encodeURIComponent(token)+'&key='+encodeURIComponent(a.object_key)+'\">'+esc(a.display_name)+'</a> · '+esc(a.artifact_kind)+'</div>').join('');}catch(e){st.textContent=e.message;}}document.getElementById('refresh').onclick=load;load();setInterval(load,10000);"; return html(page("Meeting MoM Status",body,script)); }
 
 function uploadPage(token) {
   const content = `<h1>Meeting MoM — Secure Upload</h1><p>This private upload link is intended for one meeting recording. The file is transferred directly to private object storage.</p>
 <form id="f"><label>Meeting title</label><input name="title" maxlength="120" required placeholder="Meeting title"><label>Meeting date</label><input name="date" type="date"><label>Start time</label><input name="start_time" type="time"><label>End time</label><input name="end_time" type="time"><label>Venue / mode</label><input name="venue" maxlength="200"><label>Agenda / notes</label><textarea name="agenda" rows="3" maxlength="5000"></textarea><label>Audio recording</label><input name="audio" type="file" accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg,.flac,.mp4,.webm" required><small>Keep this page open until the upload is confirmed.</small><button id="go">Upload recording securely</button></form><div class="bar"><i id="bar"></i></div><div class="status" id="status" role="status"></div>`;
-  const script = `const token=${JSON.stringify(token)};const f=document.getElementById('f'),btn=document.getElementById('go'),st=document.getElementById('status'),bar=document.getElementById('bar');f.addEventListener('submit',async e=>{e.preventDefault();const file=f.elements.audio.files[0];if(!file)return;btn.disabled=true;st.textContent='Preparing secure upload…';try{const meta={title:f.elements.title.value,date:f.elements.date.value,start_time:f.elements.start_time.value,end_time:f.elements.end_time.value,venue:f.elements.venue.value,agenda:f.elements.agenda.value};const ir=await fetch('/api/upload-intent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token,file_name:file.name,mime_type:file.type||'application/octet-stream',size:file.size,metadata:meta})});const intent=await ir.json();if(!ir.ok)throw new Error(intent.error||'Could not prepare upload');if(!intent.already_uploaded){st.textContent='Uploading '+file.name+'…';const xhr=new XMLHttpRequest();await new Promise((resolve,reject)=>{xhr.open('PUT',intent.upload_url);xhr.setRequestHeader('authorization','Bearer '+token);xhr.setRequestHeader('content-type',file.type||'application/octet-stream');xhr.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);bar.style.width=p+'%';st.textContent='Uploading recording… '+p+'%';}};xhr.onload=()=>xhr.status>=200&&xhr.status<300?resolve():reject(new Error('Upload failed: HTTP '+xhr.status));xhr.onerror=()=>reject(new Error('Network error during upload'));xhr.send(file);});}else{bar.style.width='100%';}st.textContent='Upload complete. Registering meeting for processing…';const cr=await fetch('/api/complete/'+encodeURIComponent(intent.upload_id),{method:'POST',headers:{authorization:'Bearer '+token}});const done=await cr.json();if(!cr.ok)throw new Error(done.error||'Could not register meeting');bar.style.width='100%';st.innerHTML='Recording received. <b>Processing has been queued.</b> You can close this page and track progress here: <a href="/track/'+encodeURIComponent(token)+'">Open secure status tracker</a>';}catch(err){st.textContent=err.message;btn.disabled=false;}});`;
+  const script = `const token=${JSON.stringify(token)};const f=document.getElementById('f'),btn=document.getElementById('go'),st=document.getElementById('status'),bar=document.getElementById('bar');f.addEventListener('submit',async e=>{e.preventDefault();const file=f.elements.audio.files[0];if(!file)return;btn.disabled=true;st.textContent='Preparing secure upload…';try{const meta={title:f.elements.title.value,date:f.elements.date.value,start_time:f.elements.start_time.value,end_time:f.elements.end_time.value,venue:f.elements.venue.value,agenda:f.elements.agenda.value};const ir=await fetch('/api/upload-intent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({token,file_name:file.name,mime_type:file.type||'application/octet-stream',size:file.size,metadata:meta})});const intent=await ir.json();if(!ir.ok)throw new Error(intent.error||'Could not prepare upload');if(!intent.already_uploaded){if(file.size>8*1024*1024){const sr=await fetch('/api/multipart/'+encodeURIComponent(intent.upload_id)+'/start',{method:'POST',headers:{authorization:'Bearer '+token}}),started=await sr.json();if(!sr.ok)throw new Error(started.error||'Could not start resumable upload');if(!started.already_uploaded){const partSize=started.part_size||16*1024*1024,done=new Set((started.uploaded_parts||[]).map(p=>p.partNumber)),total=Math.ceil(file.size/partSize);for(let offset=0,part=1;offset<file.size;offset+=partSize,part++){if(done.has(part))continue;const end=Math.min(file.size,offset+partSize),pr=await fetch('/api/multipart/'+encodeURIComponent(intent.upload_id)+'/'+part,{method:'PUT',headers:{authorization:'Bearer '+token,'content-type':'application/octet-stream'},body:file.slice(offset,end)}),pd=await pr.json();if(!pr.ok)throw new Error(pd.error||('Upload part '+part+' failed'));const percent=Math.round(end/file.size*100);bar.style.width=percent+'%';st.textContent='Uploading recording… '+percent+'% · part '+part+' of '+total;}const fr=await fetch('/api/multipart/'+encodeURIComponent(intent.upload_id)+'/complete',{method:'POST',headers:{authorization:'Bearer '+token}}),fd=await fr.json();if(!fr.ok)throw new Error(fd.error||'Could not complete multipart upload');}}else{st.textContent='Uploading '+file.name+'…';const xhr=new XMLHttpRequest();await new Promise((resolve,reject)=>{xhr.open('PUT',intent.upload_url);xhr.setRequestHeader('authorization','Bearer '+token);xhr.setRequestHeader('content-type',file.type||'application/octet-stream');xhr.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded/e.total*100);bar.style.width=p+'%';st.textContent='Uploading recording… '+p+'%';}};xhr.onload=()=>xhr.status>=200&&xhr.status<300?resolve():reject(new Error('Upload failed: HTTP '+xhr.status));xhr.onerror=()=>reject(new Error('Network error during upload'));xhr.send(file);});}}else{bar.style.width='100%';}st.textContent='Upload complete. Registering meeting for processing…';const cr=await fetch('/api/complete/'+encodeURIComponent(intent.upload_id),{method:'POST',headers:{authorization:'Bearer '+token}});const done=await cr.json();if(!cr.ok)throw new Error(done.error||'Could not register meeting');bar.style.width='100%';st.innerHTML='Recording received. <b>Processing has been queued.</b> You can close this page and track progress here: <a href="/track/'+encodeURIComponent(token)+'">Open secure status tracker</a>';}catch(err){st.textContent=err.message;btn.disabled=false;}});`;
   return html(page("Secure Meeting Upload",content,script));
 }
 function adminPage() {
-  const content = `<h1>Meeting MoM — Create Upload Link</h1><p>Administrator access is required. Create a time-limited link for a guest to upload one recording.</p><form id="f"><label>Admin token</label><input name="token" type="password" required autocomplete="off"><label>Meeting title (optional)</label><input name="title" maxlength="120" placeholder="Meeting title"><label>Link validity (hours)</label><input name="ttl" type="number" min="1" max="168" value="24"><label>Maximum audio size (MB)</label><input name="size" type="number" min="1" max="90" value="90"><button>Create secure upload link</button></form><div class="status" id="out"></div>`;
+  const content = `<h1>Meeting MoM — Create Upload Link</h1><p>Administrator access is required. Create a time-limited link for a guest to upload one recording.</p><form id="f"><label>Admin token</label><input name="token" type="password" required autocomplete="off"><label>Meeting title (optional)</label><input name="title" maxlength="120" placeholder="Meeting title"><label>Link validity (hours)</label><input name="ttl" type="number" min="1" max="168" value="24"><label>Maximum audio size (MB)</label><input name="size" type="number" min="1" max="2048" value="2048"><button>Create secure upload link</button></form><div class="status" id="out"></div>`;
   const script = `document.getElementById('f').addEventListener('submit',async e=>{e.preventDefault();const f=e.target,o=document.getElementById('out');o.textContent='Creating…';const r=await fetch('/api/share-links',{method:'POST',headers:{authorization:'Bearer '+f.elements.token.value,'content-type':'application/json'},body:JSON.stringify({title:f.elements.title.value,ttl_hours:Number(f.elements.ttl.value),max_upload_bytes:Number(f.elements.size.value)*1024*1024})});const d=await r.json();if(!r.ok){o.textContent=d.error||'Failed';return;}const link=location.origin+d.url;o.innerHTML='Upload link created. Copy and share it:<br><a href="'+link+'">'+link+'</a><br>Expires: '+new Date(d.expires_at).toLocaleString();});`;
   return html(page("Meeting MoM Admin",content,script));
 }
@@ -290,9 +438,11 @@ export default {
  async scheduled(controller,env,ctx) { ctx.waitUntil(refreshAccountUsage(env)); },
  async fetch(request, env) {
   const url = new URL(request.url), path = url.pathname;
-  const guestRoute = path === "/health" || path.startsWith("/share/") || path.startsWith("/track/") || path === "/api/guest-status" || path === "/api/upload-intent" || path.startsWith("/api/upload/") || path.startsWith("/api/complete/") || path === "/internal/quota-reserve" || path === "/internal/index-artifacts";
+  const guestRoute = path === "/health" || path.startsWith("/share/") || path.startsWith("/track/") || path === "/api/guest-status" || path === "/api/guest-download" || path === "/api/upload-intent" || path.startsWith("/api/upload/") || path.startsWith("/api/multipart/") || path.startsWith("/api/complete/") || path === "/internal/quota-reserve" || path === "/internal/index-artifacts";
   if (env.APP_MODE === "guest" && !guestRoute) return json({error:"Not found"},404);
   if (env.APP_MODE === "portal" && guestRoute) return json({error:"Not found"},404);
+  const portalOrigin = env.PORTAL_ORIGIN || "https://meeting-mom-v2-staging.kingramakrishna.workers.dev";
+  if (request.method === "OPTIONS" && guestRoute && request.headers.get("origin") === portalOrigin) return new Response(null,{status:204,headers:{"access-control-allow-origin":portalOrigin,"access-control-allow-methods":"GET, POST, PUT, OPTIONS","access-control-allow-headers":"authorization, content-type","access-control-max-age":"600","vary":"Origin"}});
   try {
    if (request.method === "GET" && path === "/health") return json({ok:true,service:"meeting-mom-r2-gateway",storage:"r2"});
    if (request.method === "GET" && path === "/app") return appPage();
@@ -415,8 +565,14 @@ export default {
    if (request.method === "GET" && path.startsWith("/api/export/") && path.endsWith("/manifest")) {
     let user; try { user = await requireApplicationUser(request, env); } catch { return json({error:"Authentication required.",code:"AUTH_REQUIRED"},401); }
     const meetingId = path.slice("/api/export/".length, -"/manifest".length).replace(/\/$/,"");
-    const meeting = await env.DB.prepare("SELECT meeting_id,title,meeting_date,created_at,storage_kind FROM meeting_records WHERE meeting_id=? AND owner_user_id=? AND deleted_at IS NULL").bind(meetingId,user.user_id).first();
+    const meeting = await env.DB.prepare("SELECT meeting_id,title,meeting_date,created_at,storage_kind,storage_prefix,owner_user_id FROM meeting_records WHERE meeting_id=? AND owner_user_id=? AND deleted_at IS NULL").bind(meetingId,user.user_id).first();
     if (!meeting) return json({error:"Meeting not found."},404);
+    if (meeting.storage_kind === "managed_r2" && meeting.storage_prefix) {
+      const statusObject = await env.BUCKET.get(meeting.storage_prefix + "PROCESSING_STATUS.json");
+      const processorStatus = statusObject ? await statusObject.json() : {};
+      const terminalStatus = String(processorStatus.status || processorStatus.stage || "").toUpperCase();
+      if (["COMPLETED", "PARTIAL", "FAILED"].includes(terminalStatus)) await syncR2ArtifactsForMeeting(env, meetingId, meeting, processorStatus);
+    }
     const artifacts = await env.DB.prepare("SELECT artifact_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,external_url,external_file_id,created_at FROM meeting_artifacts WHERE meeting_id=? AND owner_user_id=? ORDER BY created_at").bind(meetingId,user.user_id).all();
     return json({ok:true,manifest_version:1,meeting,artifacts:(artifacts.results||[]).map(a=>({...a,download_url:a.storage_kind==="managed_r2"?"/api/export-artifact/"+encodeURIComponent(a.artifact_id):null})),note:"Only artifacts listed here are included. External references remain in their original storage."});
    }
@@ -432,6 +588,25 @@ export default {
     if (!object) return json({error:"Stored artifact is missing."},404);
     const safe = String(artifact.display_name||"download").replace(/[^a-zA-Z0-9._ -]/g,"_").slice(0,140);
     return new Response(object.body,{status:200,headers:{"content-type":artifact.mime_type||"application/octet-stream","content-length":String(object.size),"content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(safe),"cache-control":"no-store","x-content-type-options":"nosniff"}});
+   }
+   if ((request.method === "GET" || request.method === "PUT") && path.startsWith("/api/editable-artifact/")) {
+    if(request.method==="PUT"){const denied=originDenied(request);if(denied)return denied;}
+    let user;try{user=await requireApplicationUser(request,env);}catch{return json({error:"Authentication required."},401);}
+    const artifactId=decodeURIComponent(path.slice("/api/editable-artifact/".length));
+    const artifact=await env.DB.prepare("SELECT a.artifact_id,a.meeting_id,a.display_name,a.mime_type,a.storage_kind,a.object_key,m.storage_prefix FROM meeting_artifacts a JOIN meeting_records m ON m.meeting_id=a.meeting_id WHERE a.artifact_id=? AND a.owner_user_id=? AND m.owner_user_id=? AND m.deleted_at IS NULL").bind(artifactId,user.user_id,user.user_id).first();
+    if(!artifact||artifact.storage_kind!=="managed_r2"||!artifact.object_key||!artifact.object_key.startsWith(artifact.storage_prefix||""))return json({error:"Editable file not found."},404);
+    if(!/\.(txt|md)$/i.test(artifact.display_name||"")||!/^text\/(plain|markdown)/i.test(artifact.mime_type||""))return json({error:"Only plain-text and Markdown meeting outputs can be edited in the browser. Download DOCX files to edit them in Word."},415);
+    if(request.method==="GET"){
+      const object=await env.BUCKET.get(artifact.object_key);if(!object)return json({error:"Stored file is missing."},404);
+      return json({ok:true,artifact_id:artifactId,display_name:artifact.display_name,content:await object.text()});
+    }
+    const content=await request.text(),bytes=enc.encode(content);
+    if(bytes.length>2*1024*1024)return json({error:"Edited text exceeds the 2 MB limit."},413);
+    const old=await env.BUCKET.get(artifact.object_key),stamp=Date.now();
+    if(old){const historyKey=(artifact.storage_prefix||"")+"EDIT_HISTORY/"+artifactId+"/"+stamp+"-"+artifact.display_name.replace(/[^a-zA-Z0-9._ -]/g,"_");await env.BUCKET.put(historyKey,old.body,{httpMetadata:{contentType:artifact.mime_type||"text/plain; charset=utf-8"}});}
+    await env.BUCKET.put(artifact.object_key,content,{httpMetadata:{contentType:artifact.mime_type||"text/plain; charset=utf-8"},customMetadata:{edited_by:user.user_id,edited_at:String(stamp)}});
+    await env.DB.prepare("UPDATE meeting_artifacts SET byte_size=? WHERE artifact_id=? AND owner_user_id=?").bind(bytes.length,artifactId,user.user_id).run();
+    return json({ok:true,saved:true,byte_size:bytes.length,edited_at:new Date(stamp).toISOString(),backup_created:!!old});
    }
    if (request.method === "POST" && path === "/api/external-references") {
     const denied=originDenied(request); if(denied)return denied;
@@ -474,11 +649,15 @@ export default {
     if(!meetingId || artifacts.length>10000) return json({error:"Invalid artifact index payload."},400);
     const meeting=await env.DB.prepare("SELECT owner_user_id,storage_prefix FROM meeting_records WHERE meeting_id=? AND storage_kind='managed_r2' AND deleted_at IS NULL").bind(meetingId).first();
     if(!meeting) return json({error:"Managed meeting not found."},404);
+    const statusObject=await env.BUCKET.get((meeting.storage_prefix||("meetings/"+meetingId+"/"))+"PROCESSING_STATUS.json"),processorStatus=statusObject?await statusObject.json():{};
+    const reviewOnly=String(processorStatus.output_policy||"").toUpperCase()==="TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM";
     let indexed=0;
     for(const a of artifacts){
       const key=String(a.object_key||"");
-      if(!key.startsWith(meeting.storage_prefix||("meetings/"+meetingId+"/")) || key.includes("..") || key.startsWith("/")) return json({error:"Artifact key is outside the meeting prefix."},400);
+      const prefix=meeting.storage_prefix||("meetings/"+meetingId+"/"),relative=key.slice(prefix.length);
+      if(!key.startsWith(prefix) || key.includes("..") || key.startsWith("/") || relative.startsWith("BATCHES/") || relative.startsWith("EDIT_HISTORY/")) return json({error:"Artifact key is outside the published meeting outputs."},400);
       const name=String(a.display_name||key.split("/").pop()).slice(0,180), mime=String(a.mime_type||"application/octet-stream").slice(0,120);
+      if(reviewOnly&&(!relative.startsWith("TRANSCRIPT/")||!["REVIEW ONLY - Timestamped Transcript.txt","PROCESSING QUALITY SUMMARY.txt"].includes(name))) return json({error:"Only review transcript outputs may be indexed for this partial meeting."},400);
       const kind=name.toLowerCase().includes("transcript")?"transcript":name.toLowerCase().includes("translation")?"translation":name.toLowerCase().includes("evidence")?"ai_evidence":name.toLowerCase().includes("summary")?"summary":name.toLowerCase().includes("mom")||name.toLowerCase().endsWith(".docx")?"meeting_minutes":name.toLowerCase().includes("status")?"processing_status":name.toLowerCase().includes("metadata")?"meeting_metadata":name.toLowerCase().includes("audio")||/\\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name)?"original_audio":"processor_output";
       await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,object_key,created_at) VALUES (?,?,?,?,?,?,?,'managed_r2',?,?) ON CONFLICT(object_key) WHERE object_key IS NOT NULL DO UPDATE SET artifact_kind=excluded.artifact_kind,display_name=excluded.display_name,mime_type=excluded.mime_type,byte_size=excluded.byte_size WHERE meeting_artifacts.meeting_id=excluded.meeting_id AND meeting_artifacts.owner_user_id=excluded.owner_user_id")
        .bind(crypto.randomUUID(),meetingId,meeting.owner_user_id,kind,name,mime,Number(a.byte_size)||0,key,Date.now()).run();
@@ -498,7 +677,7 @@ export default {
     const q=await freeTierGate(env,{workerRequest:true,d1Bytes:4096,d1Reason:"guest share link"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const body = await request.json(), token = randomToken(), hash = await sha(token);
     const ttl = Math.min(168,Math.max(1,Number(body.ttl_hours)||24))*3600000, expires = Date.now()+ttl;
-    const maxBytes = Math.min(90*1024*1024,Math.max(1,Number(body.max_upload_bytes)||90*1024*1024));
+    const maxBytes = Math.min(Number(env.MAX_UPLOAD_BYTES)||2*1024*1024*1024,Math.max(1,Number(body.max_upload_bytes)||Number(env.MAX_UPLOAD_BYTES)||2*1024*1024*1024));
     await env.DB.prepare("INSERT INTO share_links (token_hash, created_at, expires_at, max_upload_bytes, max_uses, used_count, disabled, title, owner_user_id) VALUES (?, ?, ?, ?, 1, 0, 0, ?, ?)").bind(hash,Date.now(),expires,maxBytes,cleanTitle(body.title),ownerUserId).run();
     return json({ok:true,url:guestBase+"/share/"+token,expires_at:expires,max_upload_bytes:maxBytes});
    }
@@ -506,7 +685,20 @@ export default {
     const token=path.slice(7);
     const row=await env.DB.prepare("SELECT meeting_id FROM upload_intents WHERE token_hash=?").bind(await sha(token)).first();
     if(!row) return html(page("Tracking link unavailable","<h1>Tracking link unavailable</h1><p>This tracking link is invalid.</p>"),404);
-    return html(guestTrackingPage(token));
+    return guestTrackingPage(token);
+   }
+   if (request.method === "GET" && path === "/api/guest-download") {
+    const token=String(url.searchParams.get("token")||""),key=String(url.searchParams.get("key")||"");
+    if(token.length<32||token.length>128)return json({error:"Invalid tracking reference."},400);
+    const row=await env.DB.prepare("SELECT prefix FROM upload_intents WHERE token_hash=?").bind(await sha(token)).first();
+    if(!row||!key.startsWith(row.prefix)||key.includes("..")||key.startsWith("/")||key.slice(row.prefix.length).startsWith("BATCHES/")||key.slice(row.prefix.length).startsWith("EDIT_HISTORY/")||["PROCESSING_STATUS.json","meeting_metadata.json"].includes(key.slice(row.prefix.length)))return json({error:"File not found."},404);
+    const relative=key.slice(row.prefix.length);
+    const statusObject=await env.BUCKET.get(row.prefix+"PROCESSING_STATUS.json"),processorStatus=statusObject?await statusObject.json():{};
+    const reviewOnly=String(processorStatus.output_policy||"").toUpperCase()==="TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM";
+    if(reviewOnly&&(!relative.startsWith("TRANSCRIPT/")||!["REVIEW ONLY - Timestamped Transcript.txt","PROCESSING QUALITY SUMMARY.txt"].includes(relative.split("/").pop())))return json({error:"File not found."},404);
+    const object=await env.BUCKET.get(key);if(!object)return json({error:"File not found."},404);
+    const name=key.split("/").pop().replace(/[^a-zA-Z0-9._ -]/g,"_").slice(0,140);
+    return new Response(object.body,{status:200,headers:{"content-type":object.httpMetadata?.contentType||"application/octet-stream","content-length":String(object.size),"content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(name),"cache-control":"no-store","x-content-type-options":"nosniff"}});
    }
    if (request.method === "GET" && path === "/api/guest-status") {
     const token=String(url.searchParams.get("token")||"");
@@ -517,7 +709,8 @@ export default {
     if(object){try{processor=await object.json();}catch(_){}}
     const status=String(processor?.status||processor?.stage||(row.state==="queued"?"QUEUED":row.state==="uploaded"||isDispatching(row.state)?"RECEIVED":row.state.toUpperCase())).toUpperCase();
     const history=Array.isArray(processor?.history)?processor.history:[];
-    const artifacts=status==="COMPLETED"?(await env.DB.prepare("SELECT artifact_kind,display_name,mime_type,byte_size FROM meeting_artifacts WHERE meeting_id=? ORDER BY created_at").bind(row.meeting_id).all()).results||[]:[];
+    let artifacts=[];
+    if(["COMPLETED","PARTIAL","FAILED"].includes(status)){const reviewOnly=String(processor?.output_policy||"").toUpperCase()==="TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM";const reviewNames=["REVIEW ONLY - Timestamped Transcript.txt","PROCESSING QUALITY SUMMARY.txt"];const listed=await env.BUCKET.list({prefix:row.prefix,limit:1000});artifacts=(listed.objects||[]).filter(o=>{const rel=String(o.key||"").slice(row.prefix.length),name=rel.split("/").pop();return rel&&!rel.startsWith("BATCHES/")&&!rel.startsWith("EDIT_HISTORY/")&&!rel.endsWith("/")&&!["PROCESSING_STATUS.json","meeting_metadata.json"].includes(rel)&&(!reviewOnly||(rel.startsWith("TRANSCRIPT/")&&reviewNames.includes(name)))}).map(o=>{const name=String(o.key).split("/").pop(),lower=name.toLowerCase();return {display_name:name,artifact_kind:lower.includes("transcript")?"transcript":lower.includes("summary")?"summary":lower.includes("mom")||lower.endsWith(".docx")?"meeting_minutes":lower.includes("translation")?"translation":"processor_output",object_key:o.key}})}
     return json({ok:true,meeting_id:row.meeting_id,title:row.title||"Meeting upload",meeting_date:row.meeting_date||"",file_name:row.file_name,size_bytes:row.size_bytes,upload_state:row.state,status,stage:processor?.stage||status,progress_percent:Number.isFinite(Number(processor?.progress_percent))?Number(processor.progress_percent):null,message:processor?.message||"Recording received; waiting for processor status.",updated_at:processor?.updated_at||null,started_at:processor?.started_at||null,completed_at:processor?.completed_at||null,error_code:processor?.error_code||null,error_message:processor?.error_message||null,history,artifacts});
    }
    if (request.method === "GET" && path.startsWith("/share/")) {
@@ -529,63 +722,110 @@ export default {
    }
    if (request.method === "POST" && path === "/api/upload-intent") {
     const body = await request.json(), token = String(body.token||""), valid = await validateShare(env,token);
-    if (!valid) return json({error:"This upload link is invalid, expired or already used."},410);
+    if (!valid) return corsJson(request, env, {error:"This upload link is invalid, expired or already used."},410);
     const size = Number(body.size)||0;
-    if (size <= 0 || size > valid.max_upload_bytes) return json({error:"File size is empty or exceeds this link's upload limit."},413);
+    if (size <= 0 || size > valid.max_upload_bytes) return corsJson(request, env, {error:"File size is empty or exceeds this link's upload limit."},413);
     const mime = String(body.mime_type||"").toLowerCase();
     const name = safeName(body.file_name);
-    if (!(mime.startsWith("audio/") || /\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name))) return json({error:"Please select an audio recording."},415);
+    if (!(mime.startsWith("audio/") || /\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name))) return corsJson(request, env, {error:"Please select an audio recording."},415);
     const tokenHash = await sha(token);
     const prior = await env.DB.prepare("SELECT id, state, file_name, mime_type, size_bytes FROM upload_intents WHERE token_hash=?").bind(tokenHash).first();
     if (prior) {
       if (prior.file_name === name && prior.mime_type === mime && Number(prior.size_bytes) === size) {
-        if (prior.state === "created") return json({ok:true,upload_id:prior.id,upload_url:"/api/upload/"+prior.id,reused:true});
-        if (prior.state === "uploaded" || prior.state === "queued" || isDispatching(prior.state)) return json({ok:true,upload_id:prior.id,upload_url:"/api/upload/"+prior.id,already_uploaded:true,reused:true});
+        if (prior.state === "created") return corsJson(request, env, {ok:true,upload_id:prior.id,upload_url:"/api/upload/"+prior.id,reused:true});
+        if (prior.state === "uploaded" || prior.state === "queued" || isDispatching(prior.state)) return corsJson(request, env, {ok:true,upload_id:prior.id,upload_url:"/api/upload/"+prior.id,already_uploaded:true,reused:true});
       }
-      return json({error:"This one-use upload link already has a different or completed upload attempt.",code:"UPLOAD_INTENT_ALREADY_EXISTS"},409);
+      return corsJson(request, env, {error:"This one-use upload link already has a different or completed upload attempt.",code:"UPLOAD_INTENT_ALREADY_EXISTS"},409);
     }
-    const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:size,d1Bytes:8192,d1Reason:"meeting upload intent"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    const q=await freeTierGate(env,{workerRequest:true,classA:1,storageBytes:size,d1Bytes:8192,d1Reason:"meeting upload intent"}); if(!q.ok)return corsJson(request, env, {error:q.message,code:q.code},q.status);
     const id = crypto.randomUUID(), meetingId = new Date().toISOString().replace(/[-:]/g,"").replace(/\.\d{3}Z$/,"Z")+"_"+crypto.randomUUID().slice(0,8);
     const prefix = "meetings/"+meetingId+"/", key = prefix+"AUDIO/"+name;
     const metadata = {...(body.metadata||{}),meeting_id:meetingId,title:cleanTitle(body.metadata?.title),created_at:new Date().toISOString(),language_mode:"auto"};
     const shareOwner=await env.DB.prepare("SELECT owner_user_id FROM share_links WHERE token_hash=?").bind(await sha(token)).first();
     await env.DB.prepare("INSERT INTO upload_intents (id, token_hash, meeting_id, object_key, prefix, file_name, mime_type, size_bytes, metadata_json, created_at, state, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', ?)").bind(id,await sha(token),meetingId,key,prefix,name,mime,size,JSON.stringify(metadata),Date.now(),shareOwner?.owner_user_id||null).run();
     await env.DB.prepare("INSERT INTO quota_object_reservations(object_key,meeting_id,reserved_bytes,created_at,state) VALUES(?,?,?,?, 'reserved')").bind(key,meetingId,size,Date.now()).run();
-    return json({ok:true,upload_id:id,upload_url:"/api/upload/"+id});
+    return corsJson(request, env, {ok:true,upload_id:id,upload_url:"/api/upload/"+id});
+   }
+   if (request.method === "POST" && path.startsWith("/api/multipart/") && path.endsWith("/start")) {
+    const id=path.slice("/api/multipart/".length,-"/start".length).replace(/\/$/,""),token=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""),hash=await sha(token);
+    const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
+    if(!row||!await validateShare(env,token))return corsJson(request,env,{error:"Upload authorization expired or invalid."},403);
+    if(row.state==="uploaded"||row.state==="queued"||isDispatching(row.state))return corsJson(request,env,{ok:true,already_uploaded:true});
+    if(row.state!=="created")return corsJson(request,env,{error:"Upload is not in a multipart-capable state."},409);
+    let uploadId=row.multipart_upload_id||"";
+    if(!uploadId){
+     const upload=await env.BUCKET.createMultipartUpload(row.object_key,{httpMetadata:{contentType:row.mime_type},customMetadata:{meeting_id:row.meeting_id,upload_intent_id:id}});
+     uploadId=upload.uploadId;
+     await env.DB.prepare("UPDATE upload_intents SET multipart_upload_id=?,multipart_parts_json='[]' WHERE id=? AND state='created' AND (multipart_upload_id IS NULL OR multipart_upload_id='')").bind(uploadId,id).run();
+     const refreshed=await env.DB.prepare("SELECT multipart_upload_id FROM upload_intents WHERE id=?").bind(id).first();
+     if(refreshed?.multipart_upload_id!==uploadId){try{await upload.abort()}catch(_){};uploadId=refreshed?.multipart_upload_id||"";}
+    }
+    if(!uploadId)return corsJson(request,env,{error:"Could not initialise resumable storage upload."},503);
+    const latest=await env.DB.prepare("SELECT multipart_parts_json FROM upload_intents WHERE id=?").bind(id).first();
+    return corsJson(request,env,{ok:true,multipart:true,upload_id:id,part_size:16*1024*1024,uploaded_parts:JSON.parse(latest?.multipart_parts_json||"[]")});
+   }
+   if (request.method === "PUT" && path.startsWith("/api/multipart/")) {
+    const bits=path.slice("/api/multipart/".length).split("/"),id=bits[0],partNumber=Number(bits[1]),token=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""),hash=await sha(token);
+    if(!id||!Number.isInteger(partNumber)||partNumber<1||partNumber>10000)return corsJson(request,env,{error:"Invalid multipart upload part."},400);
+    const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
+    if(!row||row.state!=="created"||!row.multipart_upload_id||!await validateShare(env,token))return corsJson(request,env,{error:"Multipart upload authorization expired or invalid."},403);
+    const partSize=16*1024*1024,totalParts=Math.ceil(Number(row.size_bytes)/partSize),expectedSize=partNumber<totalParts?partSize:Number(row.size_bytes)-(totalParts-1)*partSize;
+    if(partNumber>totalParts||Number(request.headers.get("content-length")||0)!==expectedSize)return corsJson(request,env,{error:"Multipart part size does not match the expected recording segment."},400);
+    const upload=env.BUCKET.resumeMultipartUpload(row.object_key,row.multipart_upload_id);
+    const result=await upload.uploadPart(partNumber,request.body);
+    const parts=JSON.parse(row.multipart_parts_json||"[]").filter(p=>p.partNumber!==partNumber);
+    parts.push({partNumber,etag:result.etag});parts.sort((a,b)=>a.partNumber-b.partNumber);
+    await env.DB.prepare("UPDATE upload_intents SET multipart_parts_json=? WHERE id=? AND state='created'").bind(JSON.stringify(parts),id).run();
+    return corsJson(request,env,{ok:true,part_number:partNumber,etag:result.etag,uploaded_parts:parts.length,total_parts:totalParts});
+   }
+   if (request.method === "POST" && path.startsWith("/api/multipart/") && path.endsWith("/complete")) {
+    const id=path.slice("/api/multipart/".length,-"/complete".length).replace(/\/$/,""),token=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""),hash=await sha(token);
+    const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
+    if(!row)return corsJson(request,env,{error:"Multipart upload intent not found."},403);
+    if(row.state==="uploaded")return corsJson(request,env,{ok:true,uploaded:true,already_uploaded:true});
+    if(row.state!=="created"||!row.multipart_upload_id||!await validateShare(env,token))return corsJson(request,env,{error:"Multipart upload is not ready to complete."},409);
+    const parts=JSON.parse(row.multipart_parts_json||"[]").sort((a,b)=>a.partNumber-b.partNumber),partSize=16*1024*1024,totalParts=Math.ceil(Number(row.size_bytes)/partSize);
+    if(parts.length!==totalParts||parts.some((p,i)=>p.partNumber!==i+1||!p.etag))return corsJson(request,env,{error:"Some recording segments are still missing. Resume the upload and retry."},409);
+    const upload=env.BUCKET.resumeMultipartUpload(row.object_key,row.multipart_upload_id);
+    await upload.complete(parts.map(p=>({partNumber:p.partNumber,etag:p.etag})));
+    const stored=await env.BUCKET.head(row.object_key);
+    if(!stored||stored.size!==row.size_bytes)return corsJson(request,env,{error:"Completed multipart object failed size verification."},409);
+    await env.DB.prepare("UPDATE upload_intents SET state='uploaded' WHERE id=? AND state='created'").bind(id).run();
+    return corsJson(request,env,{ok:true,uploaded:true,verified_bytes:stored.size});
    }
    if (request.method === "PUT" && path.startsWith("/api/upload/")) {
     const id = path.slice("/api/upload/".length), token = (request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash = await sha(token);
     const row = await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
     const valid = await validateShare(env,token);
-    if (!row || row.state !== "created" || !valid) return json({error:"Upload authorization expired or invalid."},403);
-    const q=await freeTierGate(env,{workerRequest:true,classA:1}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    if (!row || row.state !== "created" || !valid) return corsJson(request, env, {error:"Upload authorization expired or invalid."},403);
+    const q=await freeTierGate(env,{workerRequest:true,classA:1}); if(!q.ok)return corsJson(request, env, {error:q.message,code:q.code},q.status);
     const type = request.headers.get("content-type") || row.mime_type;
-    if (Number(request.headers.get("content-length")||row.size_bytes) !== row.size_bytes) return json({error:"Upload size does not match the declared size."},400);
+    if (Number(request.headers.get("content-length")||row.size_bytes) !== row.size_bytes) return corsJson(request, env, {error:"Upload size does not match the declared size."},400);
     await env.BUCKET.put(row.object_key,request.body,{httpMetadata:{contentType:type},customMetadata:{meeting_id:row.meeting_id,upload_intent_id:id}});
     await env.DB.prepare("UPDATE upload_intents SET state='uploaded' WHERE id=?").bind(id).run();
-    return json({ok:true,uploaded:true});
+    return corsJson(request, env, {ok:true,uploaded:true});
    }
    if (request.method === "POST" && path.startsWith("/api/complete/")) {
     const id=path.slice(14), token=(request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash=await sha(token);
     const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
-    if(!row) return json({error:"Upload intent not found for this authorization."},403);
+    if(!row) return corsJson(request, env, {error:"Upload intent not found for this authorization."},403);
     const accepted = row.state==="queued" || isDispatching(row.state);
-    if(!accepted && (row.state!=="uploaded" || !await validateShare(env,token))) return json({error:"Upload is incomplete or the link is no longer valid."},403);
+    if(!accepted && (row.state!=="uploaded" || !await validateShare(env,token))) return corsJson(request, env, {error:"Upload is incomplete or the link is no longer valid."},403);
     // Already dispatched: never reset status, recount the share link or dispatch twice.
-    if(row.state==="queued") return json({ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id,already_queued:true});
-    const q=await freeTierGate(env,{workerRequest:true,classA:2,classB:1,d1Bytes:8192,d1Reason:"meeting completion"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
+    if(row.state==="queued") return corsJson(request, env, {ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id,already_queued:true});
+    const q=await freeTierGate(env,{workerRequest:true,classA:2,classB:1,d1Bytes:8192,d1Reason:"meeting completion"}); if(!q.ok)return corsJson(request, env, {error:q.message,code:q.code},q.status);
     const obj=await env.BUCKET.head(row.object_key);
-    if(!obj || obj.size!==row.size_bytes) return json({error:"Stored audio verification failed."},409);
+    if(!obj || obj.size!==row.size_bytes) return corsJson(request, env, {error:"Stored audio verification failed."},409);
     const claim="dispatching:"+Date.now();
     if(isDispatching(row.state)){
       const claimedAt=Number(row.state.split(":")[1]);
       if(await findDispatchedRun(env,row.meeting_id,claimedAt)){
         await recordDispatched(env,id,hash,row.state);
-        return json({ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id,reconciled:true});
+        return corsJson(request, env, {ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id,reconciled:true});
       }
-      if(Date.now()-claimedAt<DISPATCH_GRACE_MS) return json({error:"Processing start is still being confirmed. Retry in a few minutes.",code:"DISPATCH_PENDING"},409);
+      if(Date.now()-claimedAt<DISPATCH_GRACE_MS) return corsJson(request, env, {error:"Processing start is still being confirmed. Retry in a few minutes.",code:"DISPATCH_PENDING"},409);
     }
-    if(!await moveState(env,id,row.state,claim)) return json({error:"Another request is already starting processing.",code:"DISPATCH_PENDING"},409);
+    if(!await moveState(env,id,row.state,claim)) return corsJson(request, env, {error:"Another request is already starting processing.",code:"DISPATCH_PENDING"},409);
     try {
     const metadataKey=row.prefix+"meeting_metadata.json";
     await env.BUCKET.put(metadataKey,row.metadata_json,{httpMetadata:{contentType:"application/json; charset=utf-8"}});
@@ -605,10 +845,10 @@ export default {
       throw error;
     }
     await recordDispatched(env,id,hash,claim);
-    return json({ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id});
+    return corsJson(request, env, {ok:true,status:"PROCESSING_QUEUED",meeting_id:row.meeting_id});
    }
    return json({error:"Not found"},404);
-  } catch(err) { return json({error:String(err?.message||err)},500); }
+  } catch(err) { return corsJson(request, env, {error:String(err?.message||err)},500); }
  }
 };
 // CI revalidation: calendar workspace template-literal syntax correction.

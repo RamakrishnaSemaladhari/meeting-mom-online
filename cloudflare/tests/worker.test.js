@@ -46,6 +46,7 @@ test("artifact download cannot be enumerated without an authenticated tenant", a
 test("meeting portal is served without exposing meeting data", async () => {
   const response = await worker.fetch(new Request("https://mom.example/app"), {});
   assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-security-policy"), /connect-src 'self' https:\/\/meeting-mom-v2-upload\.kingramakrishna\.workers\.dev/);
   const page = await response.text();
   assert.match(page, /Calendar &amp; meetings|Calendar & meetings/);
   assert.match(page, /START RECORDING/);
@@ -58,6 +59,8 @@ test("meeting portal is served without exposing meeting data", async () => {
   assert.match(page, /Recorded \/ processed in app/);
   assert.match(page, /Create guest upload link/);
   assert.match(page, /Download all available files/);
+  assert.match(page, /Upload to Meeting MoM/);
+  assert.match(page, /Edit text/);
   assert.match(page, /Link an earlier meeting/);
 });
 
@@ -89,9 +92,54 @@ test("free-tier writes fail closed when account usage snapshots are missing", as
   assert.match(body.error,/paused to prevent paid usage/i);
 });
 
+test("guest multipart upload start persists a resumable R2 session", async () => {
+  const token="multipart-test-token-12345678901234567890";
+  const intent={id:"intent-large-1",state:"created",file_name:"long-meeting.webm",mime_type:"audio/webm",size_bytes:20*1024*1024,multipart_upload_id:null,multipart_parts_json:"[]"};
+  const share={token_hash:"test",expires_at:Date.now()+3600000,max_upload_bytes:2*1024*1024*1024,max_uses:1,used_count:0,disabled:0};
+  const DB={prepare(sql){return{bind(...args){return{
+    first:async()=>sql.includes("FROM share_links")?share:sql.includes("multipart_parts_json")?intent:sql.includes("SELECT multipart_upload_id")?{multipart_upload_id:intent.multipart_upload_id}:intent,
+    run:async()=>{if(sql.includes("SET multipart_upload_id"))intent.multipart_upload_id=args[0];}
+  }}}}};
+  let created=0;
+  const BUCKET={async createMultipartUpload(){created++;return{uploadId:"r2-multipart-1",async abort(){}}}};
+  const response=await worker.fetch(new Request("https://guest.example/api/multipart/intent-large-1/start",{
+    method:"POST",headers:{origin:"https://meeting-mom-v2-staging.kingramakrishna.workers.dev",authorization:"Bearer "+token}
+  }),{APP_MODE:"guest",DB,BUCKET});
+  assert.equal(response.status,200);
+  const body=await response.json();
+  assert.equal(body.multipart,true);
+  assert.equal(body.part_size,16*1024*1024);
+  assert.equal(body.uploaded_parts.length,0);
+  assert.equal(intent.multipart_upload_id,"r2-multipart-1");
+  assert.equal(created,1);
+});
+
+test("guest upload API responses carry CORS only for the portal origin", async () => {
+  const DB = { prepare() { return { bind() { return this; }, async first() { return null; } }; } };
+  const response = await worker.fetch(new Request("https://guest.example/api/upload-intent", {
+    method:"POST",
+    headers:{origin:"https://meeting-mom-v2-staging.kingramakrishna.workers.dev","content-type":"application/json"},
+    body:JSON.stringify({token:"invalid",file_name:"meeting.wav",mime_type:"audio/wav",size:10})
+  }), { APP_MODE:"guest", DB });
+  assert.equal(response.status,410);
+  assert.equal(response.headers.get("access-control-allow-origin"),"https://meeting-mom-v2-staging.kingramakrishna.workers.dev");
+});
+
 test("portal worker does not expose public guest upload routes", async () => {
   const response = await worker.fetch(new Request("https://mom.example/share/token"), { APP_MODE:"portal" });
   assert.equal(response.status,404);
+});
+
+test("guest upload worker permits only the configured portal origin to preflight recorder uploads", async () => {
+  const response = await worker.fetch(new Request("https://guest.example/api/upload-intent", {
+    method:"OPTIONS", headers:{origin:"https://meeting-mom-v2-staging.kingramakrishna.workers.dev"}
+  }), { APP_MODE:"guest" });
+  assert.equal(response.status,204);
+  assert.equal(response.headers.get("access-control-allow-origin"),"https://meeting-mom-v2-staging.kingramakrishna.workers.dev");
+  const denied = await worker.fetch(new Request("https://guest.example/api/upload-intent", {
+    method:"OPTIONS", headers:{origin:"https://attacker.example"}
+  }), { APP_MODE:"guest" });
+  assert.equal(denied.status,404);
 });
 
 test("guest worker does not expose authenticated portal routes", async () => {
