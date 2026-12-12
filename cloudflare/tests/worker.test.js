@@ -152,7 +152,7 @@ test("custom /mom route serves the portal and normalizes its API prefix", async 
   assert.equal(pageResponse.status, 200);
   const page = await pageResponse.text();
   assert.match(page, /Calendar &amp; meetings|Calendar & meetings/);
-  assert.match(page, /location.pathname==='/mom'/);
+  assert.ok(page.includes("location.pathname==='/mom'"));
   const apiResponse = await worker.fetch(new Request("https://5checkmate.com/mom/api/session/me"), { DB: {} });
   assert.equal(apiResponse.status, 401);
   assert.equal((await apiResponse.json()).code, "AUTH_REQUIRED");
