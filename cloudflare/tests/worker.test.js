@@ -103,8 +103,8 @@ test("guest multipart upload start persists a resumable R2 session", async () =>
   let created=0;
   const BUCKET={async createMultipartUpload(){created++;return{uploadId:"r2-multipart-1",async abort(){}}}};
   const response=await worker.fetch(new Request("https://guest.example/api/multipart/intent-large-1/start",{
-    method:"POST",headers:{origin:"https://meeting-mom-v2-staging.kingramakrishna.workers.dev",authorization:"Bearer "+token}
-  }),{APP_MODE:"guest",DB,BUCKET});
+    method:"POST",headers:{origin:"https://5checkmate.com",authorization:"Bearer "+token}
+  }),{APP_MODE:"guest",PORTAL_ORIGIN:"https://5checkmate.com",DB,BUCKET});
   assert.equal(response.status,200);
   const body=await response.json();
   assert.equal(body.multipart,true);
@@ -118,11 +118,11 @@ test("guest upload API responses carry CORS only for the portal origin", async (
   const DB = { prepare() { return { bind() { return this; }, async first() { return null; } }; } };
   const response = await worker.fetch(new Request("https://guest.example/api/upload-intent", {
     method:"POST",
-    headers:{origin:"https://meeting-mom-v2-staging.kingramakrishna.workers.dev","content-type":"application/json"},
+    headers:{origin:"https://5checkmate.com","content-type":"application/json"},
     body:JSON.stringify({token:"invalid",file_name:"meeting.wav",mime_type:"audio/wav",size:10})
-  }), { APP_MODE:"guest", DB });
+  }), { APP_MODE:"guest", PORTAL_ORIGIN:"https://5checkmate.com", DB });
   assert.equal(response.status,410);
-  assert.equal(response.headers.get("access-control-allow-origin"),"https://meeting-mom-v2-staging.kingramakrishna.workers.dev");
+  assert.equal(response.headers.get("access-control-allow-origin"),"https://5checkmate.com");
 });
 
 test("portal worker does not expose public guest upload routes", async () => {
@@ -132,10 +132,10 @@ test("portal worker does not expose public guest upload routes", async () => {
 
 test("guest upload worker permits only the configured portal origin to preflight recorder uploads", async () => {
   const response = await worker.fetch(new Request("https://guest.example/api/upload-intent", {
-    method:"OPTIONS", headers:{origin:"https://meeting-mom-v2-staging.kingramakrishna.workers.dev"}
-  }), { APP_MODE:"guest" });
+    method:"OPTIONS", headers:{origin:"https://5checkmate.com"}
+  }), { APP_MODE:"guest", PORTAL_ORIGIN:"https://5checkmate.com" });
   assert.equal(response.status,204);
-  assert.equal(response.headers.get("access-control-allow-origin"),"https://meeting-mom-v2-staging.kingramakrishna.workers.dev");
+  assert.equal(response.headers.get("access-control-allow-origin"),"https://5checkmate.com");
   const denied = await worker.fetch(new Request("https://guest.example/api/upload-intent", {
     method:"OPTIONS", headers:{origin:"https://attacker.example"}
   }), { APP_MODE:"guest" });
@@ -145,4 +145,15 @@ test("guest upload worker permits only the configured portal origin to preflight
 test("guest worker does not expose authenticated portal routes", async () => {
   const response = await worker.fetch(new Request("https://mom.example/app"), { APP_MODE:"guest" });
   assert.equal(response.status,404);
+});
+
+test("custom /mom route serves the portal and normalizes its API prefix", async () => {
+  const pageResponse = await worker.fetch(new Request("https://5checkmate.com/mom"), {});
+  assert.equal(pageResponse.status, 200);
+  const page = await pageResponse.text();
+  assert.match(page, /Calendar &amp; meetings|Calendar & meetings/);
+  assert.match(page, /location.pathname==='/mom'/);
+  const apiResponse = await worker.fetch(new Request("https://5checkmate.com/mom/api/session/me"), { DB: {} });
+  assert.equal(apiResponse.status, 401);
+  assert.equal((await apiResponse.json()).code, "AUTH_REQUIRED");
 });
