@@ -617,11 +617,15 @@ export default {
     if(!meetingId || artifacts.length>10000) return json({error:"Invalid artifact index payload."},400);
     const meeting=await env.DB.prepare("SELECT owner_user_id,storage_prefix FROM meeting_records WHERE meeting_id=? AND storage_kind='managed_r2' AND deleted_at IS NULL").bind(meetingId).first();
     if(!meeting) return json({error:"Managed meeting not found."},404);
+    const statusObject=await env.BUCKET.get((meeting.storage_prefix||("meetings/"+meetingId+"/"))+"PROCESSING_STATUS.json"),processorStatus=statusObject?await statusObject.json():{};
+    const reviewOnly=String(processorStatus.output_policy||"").toUpperCase()==="TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM";
     let indexed=0;
     for(const a of artifacts){
       const key=String(a.object_key||"");
-      if(!key.startsWith(meeting.storage_prefix||("meetings/"+meetingId+"/")) || key.includes("..") || key.startsWith("/")) return json({error:"Artifact key is outside the meeting prefix."},400);
+      const prefix=meeting.storage_prefix||("meetings/"+meetingId+"/"),relative=key.slice(prefix.length);
+      if(!key.startsWith(prefix) || key.includes("..") || key.startsWith("/") || relative.startsWith("BATCHES/") || relative.startsWith("EDIT_HISTORY/")) return json({error:"Artifact key is outside the published meeting outputs."},400);
       const name=String(a.display_name||key.split("/").pop()).slice(0,180), mime=String(a.mime_type||"application/octet-stream").slice(0,120);
+      if(reviewOnly&&(!relative.startsWith("TRANSCRIPT/")||!["REVIEW ONLY - Timestamped Transcript.txt","PROCESSING QUALITY SUMMARY.txt"].includes(name))) return json({error:"Only review transcript outputs may be indexed for this partial meeting."},400);
       const kind=name.toLowerCase().includes("transcript")?"transcript":name.toLowerCase().includes("translation")?"translation":name.toLowerCase().includes("evidence")?"ai_evidence":name.toLowerCase().includes("summary")?"summary":name.toLowerCase().includes("mom")||name.toLowerCase().endsWith(".docx")?"meeting_minutes":name.toLowerCase().includes("status")?"processing_status":name.toLowerCase().includes("metadata")?"meeting_metadata":name.toLowerCase().includes("audio")||/\\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name)?"original_audio":"processor_output";
       await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,object_key,created_at) VALUES (?,?,?,?,?,?,?,'managed_r2',?,?) ON CONFLICT(object_key) WHERE object_key IS NOT NULL DO UPDATE SET artifact_kind=excluded.artifact_kind,display_name=excluded.display_name,mime_type=excluded.mime_type,byte_size=excluded.byte_size WHERE meeting_artifacts.meeting_id=excluded.meeting_id AND meeting_artifacts.owner_user_id=excluded.owner_user_id")
        .bind(crypto.randomUUID(),meetingId,meeting.owner_user_id,kind,name,mime,Number(a.byte_size)||0,key,Date.now()).run();
@@ -655,7 +659,7 @@ export default {
     const token=String(url.searchParams.get("token")||""),key=String(url.searchParams.get("key")||"");
     if(token.length<32||token.length>128)return json({error:"Invalid tracking reference."},400);
     const row=await env.DB.prepare("SELECT prefix FROM upload_intents WHERE token_hash=?").bind(await sha(token)).first();
-    if(!row||!key.startsWith(row.prefix)||key.includes("..")||key.startsWith("/")||key.slice(row.prefix.length).startsWith("BATCHES/")||key.slice(row.prefix.length).startsWith("EDIT_HISTORY/"))return json({error:"File not found."},404);
+    if(!row||!key.startsWith(row.prefix)||key.includes("..")||key.startsWith("/")||key.slice(row.prefix.length).startsWith("BATCHES/")||key.slice(row.prefix.length).startsWith("EDIT_HISTORY/")||["PROCESSING_STATUS.json","meeting_metadata.json"].includes(key.slice(row.prefix.length)))return json({error:"File not found."},404);
     const relative=key.slice(row.prefix.length);
     const statusObject=await env.BUCKET.get(row.prefix+"PROCESSING_STATUS.json"),processorStatus=statusObject?await statusObject.json():{};
     const reviewOnly=String(processorStatus.output_policy||"").toUpperCase()==="TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM";
