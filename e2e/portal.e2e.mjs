@@ -1,4 +1,4 @@
-// Real-browser click tests for the Meeting MoM portal (/app).
+// Real-browser click tests for the Meeting MoM portal (/mom).
 // Renders the page straight from the Worker and mocks /api/* so no real data or Access login is needed.
 // Run: node --test e2e/portal.e2e.mjs   (needs `playwright`; set CHROME_PATH to use an installed Chrome)
 import test from "node:test";
@@ -7,7 +7,7 @@ import { chromium } from "playwright";
 import worker from "../cloudflare/worker.js";
 
 const ORIGIN = "https://portal.test";
-const res = await worker.fetch(new Request(ORIGIN + "/app"), { ACCESS_TEAM_DOMAIN: "t.example", ACCESS_AUD: "aud" }, { waitUntil() {} });
+const res = await worker.fetch(new Request(ORIGIN + "/mom"), { ACCESS_TEAM_DOMAIN: "t.example", ACCESS_AUD: "aud" }, { waitUntil() {} });
 const HTML = await res.text();
 const calls = [];
 
@@ -30,22 +30,23 @@ async function openPortal(viewport = { width: 1280, height: 900 }, options = {})
   calls.length = 0;
   await page.route(ORIGIN + "/**", r => {
     const u = new URL(r.request().url()), m = r.request().method();
-    if (u.pathname === "/app") return r.fulfill({ status: 200, contentType: "text/html", body: HTML });
-    if (u.pathname === "/favicon.ico" || u.pathname === "/apple-touch-icon.png") return r.fulfill({ status: 204, body: "" });
-    if (!u.pathname.startsWith("/api/")) return r.fulfill({ status: 204, body: "" });
-    calls.push(m + " " + u.pathname);
-    if (u.pathname === "/api/session/me") return r.fulfill({ json: { user: { email: "t@example.com", display_name: "Tester" } } });
-    if (m === "GET" && u.pathname === "/api/calendar-events") return r.fulfill({ json: { events: [] } });
-    if (m === "POST" && u.pathname === "/api/calendar-events/sync") return r.fulfill({ json: { ok: true } });
-    if (u.pathname === "/api/meetings") return r.fulfill({ json: { meetings: options.meetings || [] } });
-    if (u.pathname === "/api/export/meeting_demo/manifest") return r.fulfill({ json: options.manifest || { meeting: { title: "Demo meeting" }, artifacts: [] } });
-    if (u.pathname === "/api/share-links") return r.fulfill({ json: { url: "/u/test-token" } });
-    if (u.pathname === "/api/external-references") return r.fulfill({ json: { meeting_id: "ext_1" } });
-    if (u.pathname === "/api/export-all/manifest") return r.fulfill({ json: { artifacts: [] } });
-    if (u.pathname === "/api/session/logout") return r.fulfill({ json: { ok: true } });
-    return r.fulfill({ status: 404, json: { error: "unmocked " + u.pathname } });
+    const pathname = pathname.startsWith("/mom/") ? pathname.slice(4) : pathname;
+    if (u.pathname === "/mom") return r.fulfill({ status: 200, contentType: "text/html", body: HTML });
+    if (pathname === "/favicon.ico" || pathname === "/apple-touch-icon.png") return r.fulfill({ status: 204, body: "" });
+    if (!pathname.startsWith("/api/")) return r.fulfill({ status: 204, body: "" });
+    calls.push(m + " " + pathname);
+    if (pathname === "/api/session/me") return r.fulfill({ json: { user: { email: "t@example.com", display_name: "Tester" } } });
+    if (m === "GET" && pathname === "/api/calendar-events") return r.fulfill({ json: { events: [] } });
+    if (m === "POST" && pathname === "/api/calendar-events/sync") return r.fulfill({ json: { ok: true } });
+    if (pathname === "/api/meetings") return r.fulfill({ json: { meetings: options.meetings || [] } });
+    if (pathname === "/api/export/meeting_demo/manifest") return r.fulfill({ json: options.manifest || { meeting: { title: "Demo meeting" }, artifacts: [] } });
+    if (pathname === "/api/share-links") return r.fulfill({ json: { url: "/u/test-token" } });
+    if (pathname === "/api/external-references") return r.fulfill({ json: { meeting_id: "ext_1" } });
+    if (pathname === "/api/export-all/manifest") return r.fulfill({ json: { artifacts: [] } });
+    if (pathname === "/api/session/logout") return r.fulfill({ json: { ok: true } });
+    return r.fulfill({ status: 404, json: { error: "unmocked " + pathname } });
   });
-  await page.goto(ORIGIN + "/app");
+  await page.goto(ORIGIN + "/mom");
   await page.waitForSelector("#newMeeting");
   return page;
 }
@@ -106,7 +107,7 @@ test("managed meeting tracker shows live progress and downloadable files", async
   assert.match(details, /TRANSCRIBING/);
   assert.match(details, /FINAL_MOM\.docx/);
   assert.match(details, /Whisper running/);
-  assert.equal(await page.getAttribute("#meetingDetails .managed-download", "href"), "/api/export-artifact/artifact_demo");
+  assert.equal(await page.getAttribute("#meetingDetails .managed-download", "href"), "/mom/api/export-artifact/artifact_demo");
   assert.deepEqual(page.errors, []);
 });
 
