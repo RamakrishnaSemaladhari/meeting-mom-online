@@ -58,6 +58,8 @@ test("meeting portal is served without exposing meeting data", async () => {
   assert.match(page, /Recorded \/ processed in app/);
   assert.match(page, /Create guest upload link/);
   assert.match(page, /Download all available files/);
+  assert.match(page, /Upload to Meeting MoM/);
+  assert.match(page, /Edit text/);
   assert.match(page, /Link an earlier meeting/);
 });
 
