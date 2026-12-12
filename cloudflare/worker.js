@@ -145,6 +145,21 @@ async function refreshManagedMeeting(meetingId){
    if(file.download_url){const link=document.createElement('a');link.className='managed-download';link.href=file.download_url;link.textContent='Download';row.append(link);}
    else if(file.external_url){const link=document.createElement('a');link.href=file.external_url;link.target='_blank';link.rel='noopener';link.textContent='Open source';row.append(link);}
    else {const unavailable=document.createElement('small');unavailable.textContent='Not downloadable';row.append(unavailable);}
+   if(file.artifact_id && /\\.(txt|md)$/i.test(file.display_name||'')){
+    const edit=document.createElement('button');edit.className='secondary';edit.textContent='Edit text';edit.onclick=async()=>{
+     try{
+      const source=await api('/api/editable-artifact/'+encodeURIComponent(file.artifact_id));
+      const editor=document.createElement('section');editor.className='panel artifact-editor';
+      const heading=document.createElement('h4');heading.textContent='Edit · '+(file.display_name||'Meeting text');
+      const area=document.createElement('textarea');area.rows=16;area.value=source.content;area.style.width='100%';area.style.minHeight='280px';area.style.fontFamily='ui-monospace,monospace';area.style.lineHeight='1.5';
+      const controls=document.createElement('div');controls.className='actions';
+      const save=document.createElement('button');save.className='primary';save.textContent='Save edited text';
+      const cancel=document.createElement('button');cancel.className='quiet';cancel.textContent='Close editor';cancel.onclick=()=>editor.remove();
+      save.onclick=async()=>{save.disabled=true;try{const result=await api('/api/editable-artifact/'+encodeURIComponent(file.artifact_id),{method:'PUT',headers:{'content-type':'text/plain; charset=utf-8'},body:area.value});toast(result.backup_created?'Changes saved; previous version backed up.':'Changes saved.');await refreshManagedMeeting(meetingId)}catch(err){toast('Save failed: '+err.message);save.disabled=false}};
+      controls.append(save,cancel);editor.append(heading,area,controls);panel.append(editor);editor.scrollIntoView({behavior:'smooth',block:'start'});
+     }catch(err){toast('Could not open editor: '+err.message)}
+    };row.append(edit);
+   }
    panel.append(row);
   }
   const refresh=document.createElement('button');refresh.className='secondary';refresh.textContent='REFRESH NOW';refresh.onclick=()=>refreshManagedMeeting(meetingId);panel.append(refresh);
