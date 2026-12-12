@@ -420,7 +420,7 @@ export default {
  async scheduled(controller,env,ctx) { ctx.waitUntil(refreshAccountUsage(env)); },
  async fetch(request, env) {
   const url = new URL(request.url), path = url.pathname;
-  const guestRoute = path === "/health" || path.startsWith("/share/") || path.startsWith("/track/") || path === "/api/guest-status" || path === "/api/guest-download" || path === "/api/upload-intent" || path.startsWith("/api/upload/") || path.startsWith("/api/complete/") || path === "/internal/quota-reserve" || path === "/internal/index-artifacts";
+  const guestRoute = path === "/health" || path.startsWith("/share/") || path.startsWith("/track/") || path === "/api/guest-status" || path === "/api/guest-download" || path === "/api/upload-intent" || path.startsWith("/api/upload/") || path.startsWith("/api/multipart/") || path.startsWith("/api/complete/") || path === "/internal/quota-reserve" || path === "/internal/index-artifacts";
   if (env.APP_MODE === "guest" && !guestRoute) return json({error:"Not found"},404);
   if (env.APP_MODE === "portal" && guestRoute) return json({error:"Not found"},404);
   const portalOrigin = env.PORTAL_ORIGIN || "https://meeting-mom-v2-staging.kingramakrishna.workers.dev";
@@ -659,7 +659,7 @@ export default {
     const q=await freeTierGate(env,{workerRequest:true,d1Bytes:4096,d1Reason:"guest share link"}); if(!q.ok)return json({error:q.message,code:q.code},q.status);
     const body = await request.json(), token = randomToken(), hash = await sha(token);
     const ttl = Math.min(168,Math.max(1,Number(body.ttl_hours)||24))*3600000, expires = Date.now()+ttl;
-    const maxBytes = Math.min(90*1024*1024,Math.max(1,Number(body.max_upload_bytes)||90*1024*1024));
+    const maxBytes = Math.min(Number(env.MAX_UPLOAD_BYTES)||2*1024*1024*1024,Math.max(1,Number(body.max_upload_bytes)||Number(env.MAX_UPLOAD_BYTES)||2*1024*1024*1024));
     await env.DB.prepare("INSERT INTO share_links (token_hash, created_at, expires_at, max_upload_bytes, max_uses, used_count, disabled, title, owner_user_id) VALUES (?, ?, ?, ?, 1, 0, 0, ?, ?)").bind(hash,Date.now(),expires,maxBytes,cleanTitle(body.title),ownerUserId).run();
     return json({ok:true,url:guestBase+"/share/"+token,expires_at:expires,max_upload_bytes:maxBytes});
    }
@@ -727,6 +727,53 @@ export default {
     await env.DB.prepare("INSERT INTO upload_intents (id, token_hash, meeting_id, object_key, prefix, file_name, mime_type, size_bytes, metadata_json, created_at, state, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created', ?)").bind(id,await sha(token),meetingId,key,prefix,name,mime,size,JSON.stringify(metadata),Date.now(),shareOwner?.owner_user_id||null).run();
     await env.DB.prepare("INSERT INTO quota_object_reservations(object_key,meeting_id,reserved_bytes,created_at,state) VALUES(?,?,?,?, 'reserved')").bind(key,meetingId,size,Date.now()).run();
     return corsJson(request, env, {ok:true,upload_id:id,upload_url:"/api/upload/"+id});
+   }
+   if (request.method === "POST" && path.startsWith("/api/multipart/") && path.endsWith("/start")) {
+    const id=path.slice("/api/multipart/".length,-"/start".length).replace(/\/$/,""),token=(request.headers.get("authorization")||"").replace(/^Bearer\\s+/i,""),hash=await sha(token);
+    const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
+    if(!row||!await validateShare(env,token))return corsJson(request,env,{error:"Upload authorization expired or invalid."},403);
+    if(row.state==="uploaded"||row.state==="queued"||isDispatching(row.state))return corsJson(request,env,{ok:true,already_uploaded:true});
+    if(row.state!=="created")return corsJson(request,env,{error:"Upload is not in a multipart-capable state."},409);
+    let uploadId=row.multipart_upload_id||"";
+    if(!uploadId){
+     const upload=await env.BUCKET.createMultipartUpload(row.object_key,{httpMetadata:{contentType:row.mime_type},customMetadata:{meeting_id:row.meeting_id,upload_intent_id:id}});
+     uploadId=upload.uploadId;
+     await env.DB.prepare("UPDATE upload_intents SET multipart_upload_id=?,multipart_parts_json='[]' WHERE id=? AND state='created' AND (multipart_upload_id IS NULL OR multipart_upload_id='')").bind(uploadId,id).run();
+     const refreshed=await env.DB.prepare("SELECT multipart_upload_id FROM upload_intents WHERE id=?").bind(id).first();
+     if(refreshed?.multipart_upload_id!==uploadId){try{await upload.abort()}catch(_){};uploadId=refreshed?.multipart_upload_id||"";}
+    }
+    if(!uploadId)return corsJson(request,env,{error:"Could not initialise resumable storage upload."},503);
+    const latest=await env.DB.prepare("SELECT multipart_parts_json FROM upload_intents WHERE id=?").bind(id).first();
+    return corsJson(request,env,{ok:true,multipart:true,upload_id:id,part_size:16*1024*1024,uploaded_parts:JSON.parse(latest?.multipart_parts_json||"[]")});
+   }
+   if (request.method === "PUT" && path.startsWith("/api/multipart/")) {
+    const bits=path.slice("/api/multipart/".length).split("/"),id=bits[0],partNumber=Number(bits[1]),token=(request.headers.get("authorization")||"").replace(/^Bearer\\s+/i,""),hash=await sha(token);
+    if(!id||!Number.isInteger(partNumber)||partNumber<1||partNumber>10000)return corsJson(request,env,{error:"Invalid multipart upload part."},400);
+    const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
+    if(!row||row.state!=="created"||!row.multipart_upload_id||!await validateShare(env,token))return corsJson(request,env,{error:"Multipart upload authorization expired or invalid."},403);
+    const partSize=16*1024*1024,totalParts=Math.ceil(Number(row.size_bytes)/partSize),expectedSize=partNumber<totalParts?partSize:Number(row.size_bytes)-(totalParts-1)*partSize;
+    if(partNumber>totalParts||Number(request.headers.get("content-length")||0)!==expectedSize)return corsJson(request,env,{error:"Multipart part size does not match the expected recording segment."},400);
+    const upload=env.BUCKET.resumeMultipartUpload(row.object_key,row.multipart_upload_id);
+    const result=await upload.uploadPart(partNumber,request.body);
+    const parts=JSON.parse(row.multipart_parts_json||"[]").filter(p=>p.partNumber!==partNumber);
+    parts.push({partNumber,etag:result.etag});parts.sort((a,b)=>a.partNumber-b.partNumber);
+    await env.DB.prepare("UPDATE upload_intents SET multipart_parts_json=? WHERE id=? AND state='created'").bind(JSON.stringify(parts),id).run();
+    return corsJson(request,env,{ok:true,part_number:partNumber,etag:result.etag,uploaded_parts:parts.length,total_parts:totalParts});
+   }
+   if (request.method === "POST" && path.startsWith("/api/multipart/") && path.endsWith("/complete")) {
+    const id=path.slice("/api/multipart/".length,-"/complete".length).replace(/\/$/,""),token=(request.headers.get("authorization")||"").replace(/^Bearer\\s+/i,""),hash=await sha(token);
+    const row=await env.DB.prepare("SELECT * FROM upload_intents WHERE id=? AND token_hash=?").bind(id,hash).first();
+    if(!row)return corsJson(request,env,{error:"Multipart upload intent not found."},403);
+    if(row.state==="uploaded")return corsJson(request,env,{ok:true,uploaded:true,already_uploaded:true});
+    if(row.state!=="created"||!row.multipart_upload_id||!await validateShare(env,token))return corsJson(request,env,{error:"Multipart upload is not ready to complete."},409);
+    const parts=JSON.parse(row.multipart_parts_json||"[]").sort((a,b)=>a.partNumber-b.partNumber),partSize=16*1024*1024,totalParts=Math.ceil(Number(row.size_bytes)/partSize);
+    if(parts.length!==totalParts||parts.some((p,i)=>p.partNumber!==i+1||!p.etag))return corsJson(request,env,{error:"Some recording segments are still missing. Resume the upload and retry."},409);
+    const upload=env.BUCKET.resumeMultipartUpload(row.object_key,row.multipart_upload_id);
+    await upload.complete(parts.map(p=>({partNumber:p.partNumber,etag:p.etag})));
+    const stored=await env.BUCKET.head(row.object_key);
+    if(!stored||stored.size!==row.size_bytes)return corsJson(request,env,{error:"Completed multipart object failed size verification."},409);
+    await env.DB.prepare("UPDATE upload_intents SET state='uploaded' WHERE id=? AND state='created'").bind(id).run();
+    return corsJson(request,env,{ok:true,uploaded:true,verified_bytes:stored.size});
    }
    if (request.method === "PUT" && path.startsWith("/api/upload/")) {
     const id = path.slice("/api/upload/".length), token = (request.headers.get("authorization")||"").replace(/^Bearer\s+/i,""), hash = await sha(token);
