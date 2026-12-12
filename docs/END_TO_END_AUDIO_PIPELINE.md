@@ -1,5 +1,9 @@
 # End-to-end audio recording and Meeting MoM delivery
 
+## Public portal address
+
+The user-facing Meeting MoM portal is served at **https://5checkmate.com/mom**. The `/mom` path is routed to the authenticated portal Worker; portal API requests and calendar OAuth callbacks retain the `/mom` prefix. The `workers.dev` hostnames are infrastructure endpoints, not staff-facing UI links.
+
 ## Product flow
 
 The signed-in Meeting MoM portal is the user-facing control plane. The guest upload Worker owns the one-use upload session and private R2 write. GitHub Actions is the processing engine. R2 is the durable source for audio, processing status and generated outputs. D1 stores tenant ownership and artifact metadata.
@@ -66,7 +70,7 @@ Intermediate BATCHES/ objects and edit-history backups are not exposed as user a
 - APP_MODE=guest
 - Same D1 and R2 bindings
 - GITHUB_REPOSITORY and GITHUB_TOKEN as above
-- PORTAL_ORIGIN=https://meeting-mom-v2-staging.kingramakrishna.workers.dev (or the exact deployed portal origin)
+- PORTAL_ORIGIN=https://5checkmate.com
 - PROCESSOR_TOKEN remains reserved for authenticated internal processor endpoints; the browser never receives it
 
 ### GitHub Actions repository configuration
