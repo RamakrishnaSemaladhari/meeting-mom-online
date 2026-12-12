@@ -104,7 +104,7 @@ test("guest multipart upload start persists a resumable R2 session", async () =>
   const BUCKET={async createMultipartUpload(){created++;return{uploadId:"r2-multipart-1",async abort(){}}}};
   const response=await worker.fetch(new Request("https://guest.example/api/multipart/intent-large-1/start",{
     method:"POST",headers:{origin:"https://5checkmate.com",authorization:"Bearer "+token}
-  }),{APP_MODE:"guest",PORTAL_ORIGIN:"https://5checkmate.com",DB,BUCKET});
+  }),{APP_MODE:"guest",PORTAL_ORIGIN:"https://meeting-mom-v2-staging.kingramakrishna.workers.dev",DB,BUCKET});
   assert.equal(response.status,200);
   const body=await response.json();
   assert.equal(body.multipart,true);
@@ -120,7 +120,7 @@ test("guest upload API responses carry CORS only for the portal origin", async (
     method:"POST",
     headers:{origin:"https://5checkmate.com","content-type":"application/json"},
     body:JSON.stringify({token:"invalid",file_name:"meeting.wav",mime_type:"audio/wav",size:10})
-  }), { APP_MODE:"guest", PORTAL_ORIGIN:"https://5checkmate.com", DB });
+  }), { APP_MODE:"guest", PORTAL_ORIGIN:"https://meeting-mom-v2-staging.kingramakrishna.workers.dev", DB });
   assert.equal(response.status,410);
   assert.equal(response.headers.get("access-control-allow-origin"),"https://5checkmate.com");
 });
@@ -133,7 +133,7 @@ test("portal worker does not expose public guest upload routes", async () => {
 test("guest upload worker permits only the configured portal origin to preflight recorder uploads", async () => {
   const response = await worker.fetch(new Request("https://guest.example/api/upload-intent", {
     method:"OPTIONS", headers:{origin:"https://5checkmate.com"}
-  }), { APP_MODE:"guest", PORTAL_ORIGIN:"https://5checkmate.com" });
+  }), { APP_MODE:"guest", PORTAL_ORIGIN:"https://meeting-mom-v2-staging.kingramakrishna.workers.dev" });
   assert.equal(response.status,204);
   assert.equal(response.headers.get("access-control-allow-origin"),"https://5checkmate.com");
   const denied = await worker.fetch(new Request("https://guest.example/api/upload-intent", {
