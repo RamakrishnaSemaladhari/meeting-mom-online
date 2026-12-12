@@ -5,6 +5,12 @@ description: >
   and the processing job so their cache keys and paths can never drift apart
   (a different `path:` list makes actions/cache treat the entries as different caches).
 
+inputs:
+  cache-scope:
+    description: Suffix that keeps each system's caches separate
+    required: false
+    default: ''
+
 runs:
   using: composite
   steps:
@@ -15,7 +21,7 @@ runs:
           whisper.cpp/build/bin/whisper-cli
           whisper.cpp/models/ggml-small-q5_1.bin
           whisper.cpp/models/ggml-silero-v5.1.2.bin
-        key: ${{ runner.os }}-whisper-runtime-v9-vad
+        key: ${{ runner.os }}-whisper-runtime-v9-vad${{ inputs.cache-scope }}
 
     # Used only when the primary transcript fails the quality gate. Separate cache so a
     # failed download can never invalidate the primary runtime cache.
@@ -23,7 +29,7 @@ runs:
       uses: actions/cache@v4
       with:
         path: whisper.cpp/models/ggml-large-v3-turbo-q5_0.bin
-        key: ${{ runner.os }}-whisper-fallback-large-v3-turbo-q5_0-v1
+        key: ${{ runner.os }}-whisper-fallback-large-v3-turbo-q5_0-v1${{ inputs.cache-scope }}
 
     - name: Prepare Whisper runtime
       shell: bash

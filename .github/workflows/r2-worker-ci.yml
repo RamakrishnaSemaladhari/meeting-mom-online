@@ -5,6 +5,7 @@ on:
     branches: [main, feature/cloudflare-r2-shared-upload]
     paths:
       - "cloudflare/**"
+      - ".github/workflows/meeting-mom-r2.yml"
       - "processor/scripts/pipeline/r2_store.py"
       - "processor/tests/test_r2_store.py"
       - "processor/requirements.txt"
@@ -13,6 +14,7 @@ on:
     branches: [main]
     paths:
       - "cloudflare/**"
+      - ".github/workflows/meeting-mom-r2.yml"
       - "processor/scripts/pipeline/r2_store.py"
       - "processor/tests/test_r2_store.py"
       - "processor/requirements.txt"
@@ -36,4 +38,5 @@ jobs:
       - run: pip install -r processor/requirements.txt
       - run: python -m unittest processor.tests.test_r2_store -v
       - run: node --experimental-default-type=module --test cloudflare/tests/worker.test.js
+      - run: node --experimental-default-type=module --test cloudflare/tests/completion.test.js
       - run: node --input-type=module --check < cloudflare/worker.js
