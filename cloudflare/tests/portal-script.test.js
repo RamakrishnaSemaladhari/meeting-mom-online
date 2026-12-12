@@ -27,3 +27,16 @@ test("guest tracking inline script compiles as a classic browser script", async 
   assert.equal(scripts.length, 1);
   assert.doesNotThrow(() => new vm.Script(scripts[0], { filename: "guest-tracker-inline.js" }));
 });
+
+
+test("guest upload page multipart script compiles as a classic browser script", async () => {
+  const token = "u".repeat(40);
+  const DB = { prepare() { return { bind() { return this; }, async first() { return { token_hash: "test", expires_at: Date.now()+3600000, max_upload_bytes: 2*1024*1024*1024, max_uses: 1, used_count: 0, disabled: 0 }; } }; } };
+  const res = await worker.fetch(new Request("https://guest.example/share/" + token), { APP_MODE: "guest", DB });
+  assert.equal(res.status, 200);
+  const html = await res.text();
+  const scripts = [...html.matchAll(/<script>([\\s\\S]*?)<\\/script>/g)].map(m => m[1]);
+  assert.equal(scripts.length, 1);
+  assert.match(scripts[0], /api\\/multipart/);
+  assert.doesNotThrow(() => new vm.Script(scripts[0], { filename: "guest-upload-inline.js" }));
+});
