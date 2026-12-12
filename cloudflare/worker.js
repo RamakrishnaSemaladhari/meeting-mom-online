@@ -156,7 +156,7 @@ async function refreshManagedMeeting(meetingId){
   for(const file of artifacts){
    const row=document.createElement('div');row.className='managed-file';
    const info=document.createElement('div');const name=document.createElement('b');name.textContent=file.display_name||file.artifact_kind||'File';const sub=document.createElement('small');sub.textContent=(file.artifact_kind||'output')+' · '+(Number(file.byte_size||0)?(Number(file.byte_size)/1024/1024).toFixed(2)+' MB':'size pending');info.append(name,sub);row.append(info);
-   if(file.download_url){const link=document.createElement('a');link.className='managed-download';link.href=file.download_url;link.textContent='Download';row.append(link);}
+   if(file.download_url){const link=document.createElement('a');link.className='managed-download';link.href=location.pathname.startsWith('/mom')&&file.download_url.startsWith('/api/')?'/mom'+file.download_url:file.download_url;link.textContent='Download';row.append(link);}
    else if(file.external_url){const link=document.createElement('a');link.href=file.external_url;link.target='_blank';link.rel='noopener';link.textContent='Open source';row.append(link);}
    else {const unavailable=document.createElement('small');unavailable.textContent='Not downloadable';row.append(unavailable);}
    if(file.artifact_id && /\\.(txt|md)$/i.test(file.display_name||'')){
