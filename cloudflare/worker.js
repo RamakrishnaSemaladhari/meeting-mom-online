@@ -148,7 +148,7 @@ async function refreshManagedMeeting(meetingId){
    panel.append(row);
   }
   const refresh=document.createElement('button');refresh.className='secondary';refresh.textContent='REFRESH NOW';refresh.onclick=()=>refreshManagedMeeting(meetingId);panel.append(refresh);
-  if(['COMPLETED','FAILED','REFERENCE_ONLY'].includes(state)&&managedTrackerTimer){clearInterval(managedTrackerTimer);managedTrackerTimer=null;}
+  if(['COMPLETED','PARTIAL','PARTIAL_REVIEW_REQUIRED','FAILED','REFERENCE_ONLY'].includes(state)&&managedTrackerTimer){clearInterval(managedTrackerTimer);managedTrackerTimer=null;}
  }catch(err){panel.textContent='Could not load meeting details: '+err.message;}
 }
 function openEvent(id){selected=events.find(x=>x.id===id);if(!selected)return;$('dialogTitle').textContent='Edit meeting';$('editTitle').value=selected.title;$('editStart').value=toLocal(selected.start);$('editEnd').value=toLocal(selected.end);$('editSource').value=selected.source||'Manual';$('editLocation').value=selected.location||'';$('editDescription').value=selected.description||'';$('editType').value=selected.meetingType||'General Discussion';$('editClass').value=selected.classification||'official';$('eventDialog').showModal()}function toLocal(x){const d=new Date(x);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16)}$('saveEvent').onclick=e=>{e.preventDefault();if(!selected)return;Object.assign(selected,{title:$('editTitle').value.trim()||'Untitled meeting',start:new Date($('editStart').value).toISOString(),end:new Date($('editEnd').value).toISOString(),source:$('editSource').value,location:$('editLocation').value,description:$('editDescription').value,meetingType:$('editType').value,classification:$('editClass').value,edited:true});save();$('eventDialog').close();render();toast('Meeting changes saved on this device.')};function unescapeICS(s){return s.replace(/\\\\n/gi,'\\n').replace(/\\\\,/g,',').replace(/\\\\;/g,';').replace(/\\\\\\\\/g,'\\\\')}function parseICS(text,source){const lines=text.replace(/\\r?\\n[ \\t]/g,'').split(/\\r?\\n/),out=[];let item=null;for(const line of lines){if(line==='BEGIN:VEVENT'){item={};continue}if(line==='END:VEVENT'&&item){const get=k=>Object.entries(item).find(([key])=>key.split(';')[0]===k)?.[1]||'';const parseDate=s=>{if(!s)return null;const m=s.match(/^(\\d{4})(\\d{2})(\\d{2})(?:T(\\d{2})(\\d{2})(\\d{2})?(Z)?)?$/);if(!m)return new Date(s);return new Date(Number(m[1]),Number(m[2])-1,Number(m[3]),Number(m[4]||0),Number(m[5]||0),Number(m[6]||0))};const a=parseDate(get('DTSTART')),b=parseDate(get('DTEND'))||new Date(+a+3600000);if(a&&!isNaN(+a))out.push({id:'ics_'+crypto.randomUUID(),title:unescapeICS(get('SUMMARY'))||'Untitled event',start:a.toISOString(),end:b.toISOString(),source,location:unescapeICS(get('LOCATION')),description:unescapeICS(get('DESCRIPTION')),uid:get('UID'),revision:get('SEQUENCE'),edited:false});item=null;continue}if(item){const p=line.indexOf(':');if(p>0)item[line.slice(0,p)]=line.slice(p+1)}}return out}async function importFiles(files){let added=0,updated=0;for(const file of files){const incoming=parseICS(await file.text(),file.name);for(const ev of incoming){const old=events.find(x=>x.uid&&x.uid===ev.uid&&x.source===ev.source);if(old){if(!old.edited){Object.assign(old,ev);updated++}}else{events.push(ev);added++}}}save();render();if($('icsState'))$('icsState').textContent=events.length+' imported calendar events';$('syncStatus').textContent='Last manual .ics sync: '+new Date().toLocaleString()+' · '+added+' added · '+updated+' updated';toast('Calendar sync complete: '+added+' added, '+updated+' refreshed.')}$('sync').onclick=async()=>{await syncCalendarEvents();await loadCalendarEvents();$('syncStatus').textContent='Calendar records synchronised with your Meeting MoM account.';toast('Calendar records synchronised.');};$('sync2').onclick=async()=>{await syncCalendarEvents();await loadCalendarEvents();$('syncStatus').textContent='Calendar records synchronised with your Meeting MoM account.';toast('Calendar records synchronised.');};$('disconnect').onclick=()=>{if(confirm('Clear all imported calendar events from this browser?')){events=events.filter(x=>x.source==='Manual');save();render();if($('icsState'))$('icsState').textContent='Imported calendar data cleared';toast('Imported calendar data cleared.')}};$('view').onchange=render;$('prev').onclick=()=>{const v=$('view').value;cursor=v==='month'?new Date(cursor.getFullYear(),cursor.getMonth()-1,1):shift(cursor,v==='15'?-15:v==='day'?-1:v==='half'?-0.5:-7);render()};$('next').onclick=()=>{const v=$('view').value;cursor=v==='month'?new Date(cursor.getFullYear(),cursor.getMonth()+1,1):shift(cursor,v==='15'?15:v==='day'?1:v==='half'?1:7);render()};$('today').onclick=()=>{cursor=new Date();cursor.setHours(0,0,0,0);render()};$('welcomeCreate').onclick=()=>$('newMeeting').click();$('welcomeContinue').onclick=()=>document.querySelector('[data-tab="meetings"]').click();
@@ -305,7 +305,42 @@ async function dispatch(env, payload) {
     throw error;
   }
 }
-function guestTrackingPage(token) { const body="<h1>Meeting MoM — Processing Status</h1><p>Your recording has been received. This page shows verified processing updates for this upload.</p><div id=\"status\" class=\"status\">Checking status…</div><div class=\"bar\"><i id=\"fill\"></i></div><div id=\"steps\"></div><p id=\"updated\" class=\"small\"></p><div id=\"outputs\"></div><button id=\"refresh\">Refresh status</button>"; const script="const token="+JSON.stringify(token)+",st=document.getElementById('status'),steps=document.getElementById('steps'),fill=document.getElementById('fill');const labels=['QUEUED','DOWNLOADING','CONVERTING','TRANSCRIBING','TRANSLATING','ANALYZING','SUMMARIZING','GENERATING_MOM','UPLOADING','COMPLETED'];function esc(x){return String(x||'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));}async function load(){try{const r=await fetch('/api/guest-status?token='+encodeURIComponent(token),{cache:'no-store'}),d=await r.json();if(!r.ok)throw Error(d.error||'Status unavailable');const n=labels.indexOf(d.status),p=d.progress_percent;st.innerHTML='<b>'+esc(d.title)+'</b><br><strong>'+esc(d.status)+'</strong><br>'+esc(d.message)+(d.error_message?'<br><span class=\"error\">'+esc(d.error_code)+' · '+esc(d.error_message)+'</span>':'');fill.style.width=(p===null?0:Math.max(0,Math.min(100,p)))+'%';steps.innerHTML=labels.map((x,i)=>'<div class=\"step '+(i<n?'done':i===n?'active':'')+'\">'+(i<n?'✓':i===n?'●':'○')+' '+x.replaceAll('_',' ')+'</div>').join('');document.getElementById('updated').textContent='Last updated: '+(d.updated_at?new Date(d.updated_at).toLocaleString():'Awaiting processor update');document.getElementById('outputs').innerHTML=(d.artifacts||[]).map(a=>'<div>'+esc(a.display_name)+' · '+esc(a.artifact_kind)+'</div>').join('');}catch(e){st.textContent=e.message;}}document.getElementById('refresh').onclick=load;load();setInterval(load,10000);"; return html(page("Meeting MoM Status",body,script)); }
+async function syncR2ArtifactsForMeeting(env, meetingId, meeting) {
+  if (!meeting || meeting.storage_kind !== "managed_r2" || !meeting.storage_prefix) return 0;
+  let cursor, indexed = 0;
+  do {
+    const page = await env.BUCKET.list({ prefix: meeting.storage_prefix, limit: 1000, cursor });
+    for (const object of page.objects || []) {
+      const key = String(object.key || "");
+      if (!key.startsWith(meeting.storage_prefix) || key.includes("..") || key.startsWith("/")) continue;
+      const relative = key.slice(meeting.storage_prefix.length);
+      if (!relative || relative.startsWith("BATCHES/") || relative.endsWith("/")) continue;
+      const name = relative.split("/").pop();
+      const lower = name.toLowerCase();
+      const kind = lower.includes("transcript") ? "transcript" :
+        lower.includes("translation") ? "translation" :
+        lower.includes("evidence") ? "ai_evidence" :
+        lower.includes("summary") ? "summary" :
+        lower.includes("mom") || lower.endsWith(".docx") ? "meeting_minutes" :
+        lower.includes("status") ? "processing_status" :
+        lower.includes("metadata") ? "meeting_metadata" :
+        lower.includes("audio") || /\.(mp3|m4a|wav|aac|ogg|flac|mp4|webm)$/i.test(name) ? "original_audio" : "processor_output";
+      const ext = lower.split(".").pop();
+      const mime = object.httpMetadata?.contentType || ({
+        txt:"text/plain; charset=utf-8", md:"text/markdown; charset=utf-8",
+        json:"application/json", docx:"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        pdf:"application/pdf", wav:"audio/wav", mp3:"audio/mpeg", m4a:"audio/mp4",
+        webm:"audio/webm", mp4:"video/mp4"
+      }[ext] || "application/octet-stream");
+      await env.DB.prepare("INSERT INTO meeting_artifacts (artifact_id,meeting_id,owner_user_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,object_key,created_at) VALUES (?,?,?,?,?,?,?,'managed_r2',?,?) ON CONFLICT(object_key) WHERE object_key IS NOT NULL DO UPDATE SET artifact_kind=excluded.artifact_kind,display_name=excluded.display_name,mime_type=excluded.mime_type,byte_size=excluded.byte_size WHERE meeting_artifacts.meeting_id=excluded.meeting_id AND meeting_artifacts.owner_user_id=excluded.owner_user_id")
+        .bind(crypto.randomUUID(), meetingId, meeting.owner_user_id, kind, name, mime, Number(object.size)||0, key, Date.now()).run();
+      indexed++;
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
+  return indexed;
+}
+function guestTrackingPage(token) { const body="<h1>Meeting MoM — Processing Status</h1><p>Your recording has been received. This page shows verified processing updates for this upload.</p><div id=\"status\" class=\"status\">Checking status…</div><div class=\"bar\"><i id=\"fill\"></i></div><div id=\"steps\"></div><p id=\"updated\" class=\"small\"></p><div id=\"outputs\"></div><button id=\"refresh\">Refresh status</button>"; const script="const token="+JSON.stringify(token)+",st=document.getElementById('status'),steps=document.getElementById('steps'),fill=document.getElementById('fill');const labels=['QUEUED','DOWNLOADING','CONVERTING','TRANSCRIBING','TRANSLATING','ANALYZING','SUMMARIZING','GENERATING_MOM','UPLOADING','COMPLETED'];function esc(x){return String(x||'').replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));}async function load(){try{const r=await fetch('/api/guest-status?token='+encodeURIComponent(token),{cache:'no-store'}),d=await r.json();if(!r.ok)throw Error(d.error||'Status unavailable');const n=labels.indexOf(d.status),p=d.progress_percent;st.innerHTML='<b>'+esc(d.title)+'</b><br><strong>'+esc(d.status)+'</strong><br>'+esc(d.message)+(d.error_message?'<br><span class=\"error\">'+esc(d.error_code)+' · '+esc(d.error_message)+'</span>':'');fill.style.width=(p===null?0:Math.max(0,Math.min(100,p)))+'%';steps.innerHTML=labels.map((x,i)=>'<div class=\"step '+(i<n?'done':i===n?'active':'')+'\">'+(i<n?'✓':i===n?'●':'○')+' '+x.replaceAll('_',' ')+'</div>').join('');document.getElementById('updated').textContent='Last updated: '+(d.updated_at?new Date(d.updated_at).toLocaleString():'Awaiting processor update');document.getElementById('outputs').innerHTML=(d.artifacts||[]).map(a=>'<div><a href="/api/guest-download?token='+encodeURIComponent(token)+'&key='+encodeURIComponent(a.object_key)+'">'+esc(a.display_name)+'</a> · '+esc(a.artifact_kind)+'</div>').join('');}catch(e){st.textContent=e.message;}}document.getElementById('refresh').onclick=load;load();setInterval(load,10000);"; return html(page("Meeting MoM Status",body,script)); }
 
 function uploadPage(token) {
   const content = `<h1>Meeting MoM — Secure Upload</h1><p>This private upload link is intended for one meeting recording. The file is transferred directly to private object storage.</p>
@@ -449,7 +484,7 @@ export default {
     const meetingId = path.slice("/api/export/".length, -"/manifest".length).replace(/\/$/,"");
     const meeting = await env.DB.prepare("SELECT meeting_id,title,meeting_date,created_at,storage_kind FROM meeting_records WHERE meeting_id=? AND owner_user_id=? AND deleted_at IS NULL").bind(meetingId,user.user_id).first();
     if (!meeting) return json({error:"Meeting not found."},404);
-    const artifacts = await env.DB.prepare("SELECT artifact_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,external_url,external_file_id,created_at FROM meeting_artifacts WHERE meeting_id=? AND owner_user_id=? ORDER BY created_at").bind(meetingId,user.user_id).all();
+    if (meeting.storage_kind === "managed_r2") await syncR2ArtifactsForMeeting(env, meetingId, meeting);\n    const artifacts = await env.DB.prepare("SELECT artifact_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,external_url,external_file_id,created_at FROM meeting_artifacts WHERE meeting_id=? AND owner_user_id=? ORDER BY created_at").bind(meetingId,user.user_id).all();
     return json({ok:true,manifest_version:1,meeting,artifacts:(artifacts.results||[]).map(a=>({...a,download_url:a.storage_kind==="managed_r2"?"/api/export-artifact/"+encodeURIComponent(a.artifact_id):null})),note:"Only artifacts listed here are included. External references remain in their original storage."});
    }
    if (request.method === "GET" && path.startsWith("/api/export-artifact/")) {
@@ -540,6 +575,15 @@ export default {
     if(!row) return html(page("Tracking link unavailable","<h1>Tracking link unavailable</h1><p>This tracking link is invalid.</p>"),404);
     return html(guestTrackingPage(token));
    }
+   if (request.method === "GET" && path === "/api/guest-download") {
+    const token=String(url.searchParams.get("token")||""),key=String(url.searchParams.get("key")||"");
+    if(token.length<32||token.length>128)return json({error:"Invalid tracking reference."},400);
+    const row=await env.DB.prepare("SELECT prefix FROM upload_intents WHERE token_hash=?").bind(await sha(token)).first();
+    if(!row||!key.startsWith(row.prefix)||key.includes("..")||key.startsWith("/"))return json({error:"File not found."},404);
+    const object=await env.BUCKET.get(key);if(!object)return json({error:"File not found."},404);
+    const name=key.split("/").pop().replace(/[^a-zA-Z0-9._ -]/g,"_").slice(0,140);
+    return new Response(object.body,{status:200,headers:{"content-type":object.httpMetadata?.contentType||"application/octet-stream","content-length":String(object.size),"content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(name),"cache-control":"no-store","x-content-type-options":"nosniff"}});
+   }
    if (request.method === "GET" && path === "/api/guest-status") {
     const token=String(url.searchParams.get("token")||"");
     if(token.length<32 || token.length>128) return json({error:"Invalid tracking reference."},400);
@@ -549,7 +593,7 @@ export default {
     if(object){try{processor=await object.json();}catch(_){}}
     const status=String(processor?.status||processor?.stage||(row.state==="queued"?"QUEUED":row.state==="uploaded"||isDispatching(row.state)?"RECEIVED":row.state.toUpperCase())).toUpperCase();
     const history=Array.isArray(processor?.history)?processor.history:[];
-    const artifacts=status==="COMPLETED"?(await env.DB.prepare("SELECT artifact_kind,display_name,mime_type,byte_size FROM meeting_artifacts WHERE meeting_id=? ORDER BY created_at").bind(row.meeting_id).all()).results||[]:[];
+    let artifacts=[];\n    if(["COMPLETED","PARTIAL","FAILED"].includes(status)){const listed=await env.BUCKET.list({prefix:row.prefix,limit:1000});artifacts=(listed.objects||[]).filter(o=>{const rel=String(o.key||"").slice(row.prefix.length);return rel&&!rel.startsWith("BATCHES/")&&!rel.endsWith("/")&&!["PROCESSING_STATUS.json","meeting_metadata.json"].includes(rel)}).map(o=>{const name=String(o.key).split("/").pop(),lower=name.toLowerCase();return {display_name:name,artifact_kind:lower.includes("transcript")?"transcript":lower.includes("summary")?"summary":lower.includes("mom")||lower.endsWith(".docx")?"meeting_minutes":lower.includes("translation")?"translation":"processor_output",object_key:o.key}})}
     return json({ok:true,meeting_id:row.meeting_id,title:row.title||"Meeting upload",meeting_date:row.meeting_date||"",file_name:row.file_name,size_bytes:row.size_bytes,upload_state:row.state,status,stage:processor?.stage||status,progress_percent:Number.isFinite(Number(processor?.progress_percent))?Number(processor.progress_percent):null,message:processor?.message||"Recording received; waiting for processor status.",updated_at:processor?.updated_at||null,started_at:processor?.started_at||null,completed_at:processor?.completed_at||null,error_code:processor?.error_code||null,error_message:processor?.error_message||null,history,artifacts});
    }
    if (request.method === "GET" && path.startsWith("/share/")) {
