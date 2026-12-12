@@ -204,7 +204,7 @@ $('startRecording').onclick=async()=>{
  try{
   if(!navigator.mediaDevices?.getUserMedia)throw new Error('This browser does not provide microphone recording. Use a current HTTPS browser.');
   mediaStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
-  recordingId='rec_'+crypto.randomUUID();chunkIndex=0;recordingBlob=null;chunkWrites=Promise.resolve();
+  recordingId='rec_'+crypto.randomUUID();chunkIndex=0;recordingBlob=null;$('downloadRecording').disabled=true;$('uploadRecording').disabled=true;chunkWrites=Promise.resolve();
   const db=await openChunkDB();db.close();
   const mime=['audio/webm;codecs=opus','audio/webm','audio/mp4'].find(x=>MediaRecorder.isTypeSupported?.(x))||'';
   recorder=new MediaRecorder(mediaStream,mime?{mimeType:mime}:undefined);
