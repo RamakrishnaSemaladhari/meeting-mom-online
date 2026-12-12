@@ -13,7 +13,7 @@ The signed-in Meeting MoM portal is the user-facing control plane. The guest upl
 5. The portal creates an expiring, one-use share link through its authenticated session. The link is owned by the signed-in user.
 6. The browser uses the link token to create an upload intent on the guest Worker, uploads the Blob to private R2, and calls the completion endpoint. The guest Worker allows cross-origin requests only from the configured portal origin (PORTAL_ORIGIN, defaulting to the deployed staging portal origin).
 
-The current single-PUT path accepts recordings up to 90 MB. Larger files remain on the local device and are rejected with a clear message; multipart/resumable R2 upload is a separate required enhancement for recordings above this limit.
+Recordings up to 8 MB use a direct R2 PUT. Larger recordings automatically use 16 MB R2 multipart parts. Each accepted part is recorded in D1 so an interrupted upload can resume without re-sending completed parts. The default per-file cap is 2 GB (configurable through MAX_UPLOAD_BYTES); the free-tier quota guard still decides whether a given upload can proceed.
 
 ### Cloudflare-to-GitHub handshake
 
@@ -97,6 +97,6 @@ Do not label the product end-to-end passed until all of these are demonstrated a
 
 ## Known limits until further work
 
-- Browser recording upload currently uses one R2 PUT and has a 90 MB limit; multipart/resumable upload is not yet implemented.
+- Browser and guest-link recording uploads use resumable multipart R2 transfer for files above 8 MB, with a default 2 GB per-file cap. D1 migration 0007_resumable_r2_uploads.sql must be applied before deploying this version.
 - Mixed-language transcription quality still requires real-recording acceptance. The quality threshold must not be lowered to force a DOCX.
 - A deployed Worker configuration/source read-back does not replace a live audio upload and end-to-end processing test.
