@@ -20,7 +20,7 @@ The legacy Google Drive workflow remains separate and continues to consume meeti
 - Private R2 bucket: meeting-mom-private
 - D1 database: meeting-mom-control
 
-The two Workers have been deployed with workers.dev enabled and share the D1/R2 resources. The guest Worker currently has its own active deployment; the portal Worker remains a separately deployed application. A source change in GitHub does not automatically update either Worker unless the corresponding deployment is performed.
+Both Workers are deployed with workers.dev enabled and share the D1/R2 resources. GitHub source changes still require a deployment step; PR #19 has now been deployed to both Workers.
 
 ## Required configuration
 
@@ -33,6 +33,7 @@ The two Workers have been deployed with workers.dev enabled and share the D1/R2 
 - GITHUB_TOKEN with repository dispatch permission and Actions read permission for lost-response reconciliation
 - PROCESSOR_TOKEN for authenticated internal processor routes
 - PORTAL_ORIGIN=https://meeting-mom-v2-staging.kingramakrishna.workers.dev
+- MAX_UPLOAD_BYTES=2147483648 (2 GiB default; subject to free-tier usage gate)
 
 ### Portal Worker
 
@@ -57,11 +58,13 @@ The Worker deliberately fails closed when D1/R2 usage snapshots are missing, unh
 ## Upload limits and privacy
 
 - Share tokens are random, single-use, time-limited values. D1 stores only the token hash.
-- Current browser upload is a single PUT with a maximum size of 90 MB.
+- Files up to 8 MiB use a direct PUT; larger files use 16 MiB resumable R2 multipart segments.
+- Default per-file limit is 2 GiB, configured by MAX_UPLOAD_BYTES.
+- D1 migration 0007_resumable_r2_uploads.sql adds the persisted multipart upload ID and completed-part manifest; it has been applied to the live meeting-mom-control database.
 - R2 remains private; the browser never receives R2 S3 credentials.
 - The local IndexedDB recording remains available if the upload fails.
 - Intermediate batch files and edit-history backups are not exposed as published user artifacts.
 
 ## Release status
 
-The deployed Worker version/configuration has been read back from Cloudflare. This does not prove a live audio upload, GitHub processing run, or artifact download. The end-to-end release acceptance tests in END_TO_END_AUDIO_PIPELINE.md must pass before the application is declared production-ready.
+PR #19 is merged and both Workers are deployed at 100% traffic. The D1 multipart migration and Worker bindings have been verified by read-back. This does not prove a live audio upload, GitHub processing run, or artifact download. The end-to-end release acceptance tests in END_TO_END_AUDIO_PIPELINE.md must pass before the application is declared production-ready.
