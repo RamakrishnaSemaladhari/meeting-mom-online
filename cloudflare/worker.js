@@ -314,7 +314,7 @@ async function syncR2ArtifactsForMeeting(env, meetingId, meeting) {
       const key = String(object.key || "");
       if (!key.startsWith(meeting.storage_prefix) || key.includes("..") || key.startsWith("/")) continue;
       const relative = key.slice(meeting.storage_prefix.length);
-      if (!relative || relative.startsWith("BATCHES/") || relative.endsWith("/")) continue;
+      if (!relative || relative.startsWith("BATCHES/") || relative.startsWith("EDIT_HISTORY/") || relative.endsWith("/")) continue;
       const name = relative.split("/").pop();
       const lower = name.toLowerCase();
       const kind = lower.includes("transcript") ? "transcript" :
@@ -357,7 +357,7 @@ export default {
  async scheduled(controller,env,ctx) { ctx.waitUntil(refreshAccountUsage(env)); },
  async fetch(request, env) {
   const url = new URL(request.url), path = url.pathname;
-  const guestRoute = path === "/health" || path.startsWith("/share/") || path.startsWith("/track/") || path === "/api/guest-status" || path === "/api/upload-intent" || path.startsWith("/api/upload/") || path.startsWith("/api/complete/") || path === "/internal/quota-reserve" || path === "/internal/index-artifacts";
+  const guestRoute = path === "/health" || path.startsWith("/share/") || path.startsWith("/track/") || path === "/api/guest-status" || path === "/api/guest-download" || path === "/api/upload-intent" || path.startsWith("/api/upload/") || path.startsWith("/api/complete/") || path === "/internal/quota-reserve" || path === "/internal/index-artifacts";
   if (env.APP_MODE === "guest" && !guestRoute) return json({error:"Not found"},404);
   if (env.APP_MODE === "portal" && guestRoute) return json({error:"Not found"},404);
   try {
@@ -499,6 +499,25 @@ export default {
     if (!object) return json({error:"Stored artifact is missing."},404);
     const safe = String(artifact.display_name||"download").replace(/[^a-zA-Z0-9._ -]/g,"_").slice(0,140);
     return new Response(object.body,{status:200,headers:{"content-type":artifact.mime_type||"application/octet-stream","content-length":String(object.size),"content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(safe),"cache-control":"no-store","x-content-type-options":"nosniff"}});
+   }
+   if ((request.method === "GET" || request.method === "PUT") && path.startsWith("/api/editable-artifact/")) {
+    if(request.method==="PUT"){const denied=originDenied(request);if(denied)return denied;}
+    let user;try{user=await requireApplicationUser(request,env);}catch{return json({error:"Authentication required."},401);}
+    const artifactId=decodeURIComponent(path.slice("/api/editable-artifact/".length));
+    const artifact=await env.DB.prepare("SELECT a.artifact_id,a.meeting_id,a.display_name,a.mime_type,a.storage_kind,a.object_key,m.storage_prefix FROM meeting_artifacts a JOIN meeting_records m ON m.meeting_id=a.meeting_id WHERE a.artifact_id=? AND a.owner_user_id=? AND m.owner_user_id=? AND m.deleted_at IS NULL").bind(artifactId,user.user_id,user.user_id).first();
+    if(!artifact||artifact.storage_kind!=="managed_r2"||!artifact.object_key||!artifact.object_key.startsWith(artifact.storage_prefix||""))return json({error:"Editable file not found."},404);
+    if(!/\.(txt|md)$/i.test(artifact.display_name||"")||!/^text\/(plain|markdown)/i.test(artifact.mime_type||""))return json({error:"Only plain-text and Markdown meeting outputs can be edited in the browser. Download DOCX files to edit them in Word."},415);
+    if(request.method==="GET"){
+      const object=await env.BUCKET.get(artifact.object_key);if(!object)return json({error:"Stored file is missing."},404);
+      return json({ok:true,artifact_id:artifactId,display_name:artifact.display_name,content:await object.text()});
+    }
+    const content=await request.text(),bytes=enc.encode(content);
+    if(bytes.length>2*1024*1024)return json({error:"Edited text exceeds the 2 MB limit."},413);
+    const old=await env.BUCKET.get(artifact.object_key),stamp=Date.now();
+    if(old){const historyKey=(artifact.storage_prefix||"")+"EDIT_HISTORY/"+artifactId+"/"+stamp+"-"+artifact.display_name.replace(/[^a-zA-Z0-9._ -]/g,"_");await env.BUCKET.put(historyKey,old.body,{httpMetadata:{contentType:artifact.mime_type||"text/plain; charset=utf-8"}});}
+    await env.BUCKET.put(artifact.object_key,content,{httpMetadata:{contentType:artifact.mime_type||"text/plain; charset=utf-8"},customMetadata:{edited_by:user.user_id,edited_at:String(stamp)}});
+    await env.DB.prepare("UPDATE meeting_artifacts SET byte_size=? WHERE artifact_id=? AND owner_user_id=?").bind(bytes.length,artifactId,user.user_id).run();
+    return json({ok:true,saved:true,byte_size:bytes.length,edited_at:new Date(stamp).toISOString(),backup_created:!!old});
    }
    if (request.method === "POST" && path === "/api/external-references") {
     const denied=originDenied(request); if(denied)return denied;
