@@ -96,6 +96,18 @@ test("portal worker does not expose public guest upload routes", async () => {
   assert.equal(response.status,404);
 });
 
+test("guest upload worker permits only the configured portal origin to preflight recorder uploads", async () => {
+  const response = await worker.fetch(new Request("https://guest.example/api/upload-intent", {
+    method:"OPTIONS", headers:{origin:"https://meeting-mom-v2-staging.kingramakrishna.workers.dev"}
+  }), { APP_MODE:"guest" });
+  assert.equal(response.status,204);
+  assert.equal(response.headers.get("access-control-allow-origin"),"https://meeting-mom-v2-staging.kingramakrishna.workers.dev");
+  const denied = await worker.fetch(new Request("https://guest.example/api/upload-intent", {
+    method:"OPTIONS", headers:{origin:"https://attacker.example"}
+  }), { APP_MODE:"guest" });
+  assert.equal(denied.status,404);
+});
+
 test("guest worker does not expose authenticated portal routes", async () => {
   const response = await worker.fetch(new Request("https://mom.example/app"), { APP_MODE:"guest" });
   assert.equal(response.status,404);
