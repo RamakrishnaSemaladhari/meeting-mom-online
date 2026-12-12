@@ -352,8 +352,9 @@ async function dispatch(env, payload) {
     throw error;
   }
 }
-async function syncR2ArtifactsForMeeting(env, meetingId, meeting) {
+async function syncR2ArtifactsForMeeting(env, meetingId, meeting, processorStatus = {}) {
   if (!meeting || meeting.storage_kind !== "managed_r2" || !meeting.storage_prefix) return 0;
+  const reviewOnly = String(processorStatus.output_policy || '').toUpperCase() === 'TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM';
   let cursor, indexed = 0;
   do {
     const page = await env.BUCKET.list({ prefix: meeting.storage_prefix, limit: 1000, cursor });
@@ -361,8 +362,9 @@ async function syncR2ArtifactsForMeeting(env, meetingId, meeting) {
       const key = String(object.key || "");
       if (!key.startsWith(meeting.storage_prefix) || key.includes("..") || key.startsWith("/")) continue;
       const relative = key.slice(meeting.storage_prefix.length);
-      if (!relative || relative.startsWith("BATCHES/") || relative.startsWith("EDIT_HISTORY/") || relative.endsWith("/")) continue;
+      if (!relative || relative.startsWith("BATCHES/") || relative.startsWith("EDIT_HISTORY/") || relative.endsWith("/") || ["PROCESSING_STATUS.json","meeting_metadata.json"].includes(relative)) continue;
       const name = relative.split("/").pop();
+      if (reviewOnly && (!relative.startsWith("TRANSCRIPT/") || !["REVIEW ONLY - Timestamped Transcript.txt","PROCESSING QUALITY SUMMARY.txt"].includes(name))) continue;
       const lower = name.toLowerCase();
       const kind = lower.includes("transcript") ? "transcript" :
         lower.includes("translation") ? "translation" :
@@ -537,7 +539,7 @@ export default {
       const statusObject = await env.BUCKET.get(meeting.storage_prefix + "PROCESSING_STATUS.json");
       const processorStatus = statusObject ? await statusObject.json() : {};
       const terminalStatus = String(processorStatus.status || processorStatus.stage || "").toUpperCase();
-      if (["COMPLETED", "PARTIAL", "FAILED"].includes(terminalStatus)) await syncR2ArtifactsForMeeting(env, meetingId, meeting);
+      if (["COMPLETED", "PARTIAL", "FAILED"].includes(terminalStatus)) await syncR2ArtifactsForMeeting(env, meetingId, meeting, processorStatus);
     }
     const artifacts = await env.DB.prepare("SELECT artifact_id,artifact_kind,display_name,mime_type,byte_size,storage_kind,external_url,external_file_id,created_at FROM meeting_artifacts WHERE meeting_id=? AND owner_user_id=? ORDER BY created_at").bind(meetingId,user.user_id).all();
     return json({ok:true,manifest_version:1,meeting,artifacts:(artifacts.results||[]).map(a=>({...a,download_url:a.storage_kind==="managed_r2"?"/api/export-artifact/"+encodeURIComponent(a.artifact_id):null})),note:"Only artifacts listed here are included. External references remain in their original storage."});
@@ -654,6 +656,10 @@ export default {
     if(token.length<32||token.length>128)return json({error:"Invalid tracking reference."},400);
     const row=await env.DB.prepare("SELECT prefix FROM upload_intents WHERE token_hash=?").bind(await sha(token)).first();
     if(!row||!key.startsWith(row.prefix)||key.includes("..")||key.startsWith("/")||key.slice(row.prefix.length).startsWith("BATCHES/")||key.slice(row.prefix.length).startsWith("EDIT_HISTORY/"))return json({error:"File not found."},404);
+    const relative=key.slice(row.prefix.length);
+    const statusObject=await env.BUCKET.get(row.prefix+"PROCESSING_STATUS.json"),processorStatus=statusObject?await statusObject.json():{};
+    const reviewOnly=String(processorStatus.output_policy||"").toUpperCase()==="TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM";
+    if(reviewOnly&&(!relative.startsWith("TRANSCRIPT/")||!["REVIEW ONLY - Timestamped Transcript.txt","PROCESSING QUALITY SUMMARY.txt"].includes(relative.split("/").pop())))return json({error:"File not found."},404);
     const object=await env.BUCKET.get(key);if(!object)return json({error:"File not found."},404);
     const name=key.split("/").pop().replace(/[^a-zA-Z0-9._ -]/g,"_").slice(0,140);
     return new Response(object.body,{status:200,headers:{"content-type":object.httpMetadata?.contentType||"application/octet-stream","content-length":String(object.size),"content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(name),"cache-control":"no-store","x-content-type-options":"nosniff"}});
@@ -668,7 +674,7 @@ export default {
     const status=String(processor?.status||processor?.stage||(row.state==="queued"?"QUEUED":row.state==="uploaded"||isDispatching(row.state)?"RECEIVED":row.state.toUpperCase())).toUpperCase();
     const history=Array.isArray(processor?.history)?processor.history:[];
     let artifacts=[];
-    if(["COMPLETED","PARTIAL","FAILED"].includes(status)){const listed=await env.BUCKET.list({prefix:row.prefix,limit:1000});artifacts=(listed.objects||[]).filter(o=>{const rel=String(o.key||"").slice(row.prefix.length);return rel&&!rel.startsWith("BATCHES/")&&!rel.startsWith("EDIT_HISTORY/")&&!rel.endsWith("/")&&!["PROCESSING_STATUS.json","meeting_metadata.json"].includes(rel)}).map(o=>{const name=String(o.key).split("/").pop(),lower=name.toLowerCase();return {display_name:name,artifact_kind:lower.includes("transcript")?"transcript":lower.includes("summary")?"summary":lower.includes("mom")||lower.endsWith(".docx")?"meeting_minutes":lower.includes("translation")?"translation":"processor_output",object_key:o.key}})}
+    if(["COMPLETED","PARTIAL","FAILED"].includes(status)){const reviewOnly=String(processor?.output_policy||"").toUpperCase()==="TXT_ONLY_REVIEW_NOT_FOR_DOWNSTREAM";const reviewNames=["REVIEW ONLY - Timestamped Transcript.txt","PROCESSING QUALITY SUMMARY.txt"];const listed=await env.BUCKET.list({prefix:row.prefix,limit:1000});artifacts=(listed.objects||[]).filter(o=>{const rel=String(o.key||"").slice(row.prefix.length),name=rel.split("/").pop();return rel&&!rel.startsWith("BATCHES/")&&!rel.startsWith("EDIT_HISTORY/")&&!rel.endsWith("/")&&!["PROCESSING_STATUS.json","meeting_metadata.json"].includes(rel)&&(!reviewOnly||(rel.startsWith("TRANSCRIPT/")&&reviewNames.includes(name)))}).map(o=>{const name=String(o.key).split("/").pop(),lower=name.toLowerCase();return {display_name:name,artifact_kind:lower.includes("transcript")?"transcript":lower.includes("summary")?"summary":lower.includes("mom")||lower.endsWith(".docx")?"meeting_minutes":lower.includes("translation")?"translation":"processor_output",object_key:o.key}})}
     return json({ok:true,meeting_id:row.meeting_id,title:row.title||"Meeting upload",meeting_date:row.meeting_date||"",file_name:row.file_name,size_bytes:row.size_bytes,upload_state:row.state,status,stage:processor?.stage||status,progress_percent:Number.isFinite(Number(processor?.progress_percent))?Number(processor.progress_percent):null,message:processor?.message||"Recording received; waiting for processor status.",updated_at:processor?.updated_at||null,started_at:processor?.started_at||null,completed_at:processor?.completed_at||null,error_code:processor?.error_code||null,error_message:processor?.error_message||null,history,artifacts});
    }
    if (request.method === "GET" && path.startsWith("/share/")) {
