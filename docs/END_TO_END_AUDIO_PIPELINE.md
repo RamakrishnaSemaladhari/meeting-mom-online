@@ -54,11 +54,12 @@ Intermediate BATCHES/ objects and edit-history backups are not exposed as user a
 ### Portal Worker
 
 - APP_MODE=portal
+- ACCESS_TEAM_DOMAIN and ACCESS_AUD for Cloudflare Access authentication
 - DB bound to the meeting-mom-control D1 database
 - BUCKET bound to the private meeting-mom-private R2 bucket
 - GUEST_UPLOAD_BASE_URL set to the guest upload Worker origin
 - GITHUB_REPOSITORY set to RamakrishnaSemaladhari/meeting-mom-online
-- GITHUB_TOKEN with permission to dispatch repository events and read Actions runs
+- CF_ACCOUNT_API_TOKEN for the scheduled free-tier usage monitor
 
 ### Guest upload Worker
 
