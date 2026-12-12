@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS upload_intents (
  size_bytes INTEGER NOT NULL,
  metadata_json TEXT NOT NULL,
  created_at INTEGER NOT NULL,
- state TEXT NOT NULL
+ state TEXT NOT NULL,
+ multipart_upload_id TEXT,
+ multipart_parts_json TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS upload_intents_state ON upload_intents(state, created_at);
